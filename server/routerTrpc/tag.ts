@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { prisma } from '@server/prisma';
 import { userCaller } from './_app';
 import { tagSchema } from '@shared/lib/prismaZodType';
+import { createTagPathRenamer } from '../lib/tagRename';
 
 export const tagRouter = router({
   list: authProcedure
@@ -98,11 +99,9 @@ export const tagRouter = router({
       const noteIds = tagToNote.map(i => i.noteId)
       const hasTagNote = await prisma.notes.findMany({ where: { id: { in: noteIds }, accountId: Number(ctx.id) } })
 
-      const escapedOldName = oldName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const tagRegex = new RegExp(`(?<=^|\\s)#${escapedOldName}(?=\\s|$)`, 'g');
-
+      const renameTagPath = createTagPathRenamer(oldName, newName);
       for (const note of hasTagNote) {
-        const updatedContent = note.content.replace(tagRegex, `#${newName}`);
+        const updatedContent = renameTagPath(note.content);
         if (updatedContent !== note.content) {
           await userCaller(ctx).notes.upsert({ content: updatedContent, id: note.id, type: note.type })
         }
