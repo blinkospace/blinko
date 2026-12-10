@@ -38,6 +38,8 @@ Blinko is an AI-powered card note-taking project. Designed for individuals who w
   <a href="https://www.pikapods.com/pods?run=blinko"><img src="./app/public/run-on-pikapods.svg" alt="Run on PikaPods" height="68" /></a>
   &nbsp;&nbsp;
   <a href="https://www.zimaspace.com/zimaos?utm_source=github&amp;utm_medium=referral&amp;utm_campaign=blinko_readme&amp;utm_content=zimaos_link"><img src="./app/public/run-on-zimaos-v2.svg" alt="Run on ZimaOS" height="68" /></a>
+  &nbsp;&nbsp;
+  <a href="https://zop.dev/zopday/app/deploy?image=blinkospace/blinko:latest&amp;port=1111&amp;name=blinko&amp;utm_source=github&amp;utm_medium=one_click&amp;utm_content=blinko"><img src="https://zop.dev/deploytozopday-inkhard.svg" alt="Deploy to ZopDay" height="68" /></a>
 </p>
 
 ## 🚀Main Features
