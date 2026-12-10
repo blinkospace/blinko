@@ -39,7 +39,7 @@ Blinko is an AI-powered card note-taking project. Designed for individuals who w
   &nbsp;&nbsp;
   <a href="https://www.zimaspace.com/zimaos?utm_source=github&amp;utm_medium=referral&amp;utm_campaign=blinko_readme&amp;utm_content=zimaos_link"><img src="./app/public/run-on-zimaos-v2.svg" alt="Run on ZimaOS" height="68" /></a>
   &nbsp;&nbsp;
-  <a href="https://zop.dev/zopday/app/deploy?image=blinkospace/blinko:latest&amp;port=1111&amp;name=blinko&amp;utm_source=github&amp;utm_medium=one_click&amp;utm_content=blinko"><img src="https://zop.dev/deploytozopday-inkhard.svg" alt="Deploy to ZopDay" height="68" /></a>
+  <a href="https://zop.dev/zopday/app/deploy?image=blinkospace%2Fblinko%3Alatest&amp;port=1111&amp;name=blinko&amp;db=postgres&amp;env=PG_HOST%3D%7Bpostgres.host%7D&amp;env=PG_PORT%3D%7Bpostgres.port%7D&amp;env=PG_USER%3D%7Bpostgres.user%7D&amp;env=PG_PASSWORD%3D%7Bpostgres.password%7D&amp;env=PG_DB%3D%7Bpostgres.name%7D&amp;cmd=export%20DATABASE_URL%3D%22postgresql%3A%2F%2F%24PG_USER%3A%24PG_PASSWORD%40%24PG_HOST%3A%24PG_PORT%2F%24PG_DB%22%20%26%26%20export%20NEXTAUTH_SECRET%3D%22%24%7BNEXTAUTH_SECRET%3A-%24%28head%20-c%2032%20%2Fdev%2Furandom%20%7C%20base64%29%7D%22%20%26%26%20.%2Fstart.sh&amp;utm_source=github&amp;utm_medium=one_click&amp;utm_content=blinko"><img src="https://zop.dev/deploytozopday-inkhard.svg" alt="Deploy to ZopDay" height="68" /></a>
 </p>
 
 ## 🚀Main Features
