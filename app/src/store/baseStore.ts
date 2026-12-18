@@ -105,6 +105,7 @@ export class BaseStore implements Store {
     { value: 'ko', label: '한국어' },
     { value: 'ja', label: '日本語' },
     { value: 'nl', label: 'Nederlands' },
+    { value: 'sv', label: 'Svenska' },
   ];
 
   changeLanugage(i18n, locale) {
