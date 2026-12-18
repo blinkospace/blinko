@@ -536,7 +536,7 @@
   "install-from-github-description": "Installera ett tillägg direkt från en GitHub-repo-URL.",
   "github-repository-url": "URL till GitHub-arkiv",
   "marketplace-description": "Bläddra bland och installera tillägg från den officiella marknadsplatsen.",
-  "github-api-limit-notice": "Obs: På grund av GitHubs anropsgränser kanske inte arkivinformationen läses in. Tillägget installeras ändå med standardinformation.",
+  "github-api-limit-notice": "Obs: På grund av anropsgränserna hos GitHub kanske inte arkivinformationen läses in. Tillägget installeras ändå med standardinformation.",
   "ai": "AI",
   "embedding-dimensions": "Inbäddningsdimensioner",
   "embedding-dimensions-description": "Säkerställ att modellens dimensioner stämmer; vid ändringar måste indexposterna tvingas att byggas om",
