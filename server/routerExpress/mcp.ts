@@ -35,7 +35,7 @@ const isManaged = (auth: AuthContext): auth is ManagedAuth => 'managedAccess' in
 const toolAllowed = (auth: AuthContext, name: string) => isManaged(auth)
   ? managedToolAllowed(auth.managedAccess, name)
   : isMcpToolAllowed(name, auth.permissions);
-const managedRequests = new WeakMap<express.Request, ManagedAuth>();
+const managedRequests = new WeakMap<object, ManagedAuth>();
 
 router.use(['/mcp', '/sse', '/messages'], async (req, res, next) => {
   const token = managedCredential(req);

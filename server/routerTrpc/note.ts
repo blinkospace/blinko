@@ -20,7 +20,7 @@ import { AiModelFactory } from '@server/aiServer/aiModelFactory';
 import { authProcedure, demoAuthMiddleware, publicProcedure, router } from '@server/middleware';
 
 import {
-  accountTagPaths, assertManagedWrite, filterManagedNotes, forbidden, noteHashtags,
+  accountTagPaths, assertManagedWrite, filterManagedNotes, findScopedNoteIds, forbidden, noteHashtags,
   requireTokenAction,
 } from '../lib/accessTokenNotes';
 import { deleteNotes } from '../lib/noteDeletion';
@@ -200,11 +200,14 @@ export const noteRouter = router({
       let timeOrderBy = config?.isOrderByCreateTime ? { createdAt: orderBy } : { updatedAt: orderBy };
 
       if (ctx.managedAccess) where.accountId = Number(ctx.id);
-      const fetchNotes = (skip: number, take: number) => prisma.notes.findMany({
-        where,
-        orderBy: [{ isTop: 'desc' }, { sortOrder: 'asc' }, timeOrderBy, ...(ctx.managedAccess ? [{ id: Prisma.SortOrder.asc }] : [])],
-        skip,
-        take,
+      const sort: Prisma.notesOrderByWithRelationInput[] = [
+        { isTop: 'desc' }, { sortOrder: 'asc' }, timeOrderBy,
+        ...(ctx.managedAccess ? [{ id: Prisma.SortOrder.asc }] : []),
+      ];
+      const fetchNotes = (selection: { skip: number; take: number } | { ids: number[] }) => prisma.notes.findMany({
+        where: 'ids' in selection ? { ...where, id: { in: selection.ids } } : where,
+        orderBy: sort,
+        ...('ids' in selection ? {} : selection),
         include: {
           tags: { include: { tag: true } },
           attachments: {
@@ -258,22 +261,18 @@ export const noteRouter = router({
       const offset = (page - 1) * size;
       if (ctx.managedAccess) {
         const scopes = ctx.managedAccess.readTags;
-        if (!scopes.length) return filterManagedNotes(prisma, ctx, await fetchNotes(offset, size));
+        if (!scopes.length) return filterManagedNotes(prisma, ctx, await fetchNotes({ skip: offset, take: size }));
         const paths = await accountTagPaths(prisma, Number(ctx.id));
-        const results: Awaited<ReturnType<typeof fetchNotes>> = [];
-        let matched = 0;
-        const batchSize = Math.max(100, size);
-        for (let skip = 0; results.length < size; skip += batchSize) {
-          const batch = await fetchNotes(skip, batchSize);
-          for (const note of await filterManagedNotes(prisma, ctx, batch, paths)) {
-            if (matched++ >= offset) results.push(note);
-            if (results.length === size) break;
-          }
-          if (batch.length < batchSize) break;
-        }
-        return results;
+        const ids = await findScopedNoteIds(prisma, where, sort, scopes, paths, offset, size);
+        if (!ids.length) return [];
+        const hydrated = await filterManagedNotes(prisma, ctx, await fetchNotes({ ids }), paths);
+        const byId = new Map(hydrated.map(note => [note.id, note]));
+        return ids.flatMap(id => {
+          const note = byId.get(id);
+          return note ? [note] : [];
+        });
       }
-      const notes = await fetchNotes(offset, size);
+      const notes = await fetchNotes({ skip: offset, take: size });
       return notes.map((note) => ({
         ...note,
         isInternalShared: (note.internalShares?.length ?? 0) > 0,
@@ -605,6 +604,7 @@ export const noteRouter = router({
         notesSchema.merge(
           z.object({
             attachments: z.array(attachmentsSchema),
+            comments: z.any().optional(),
             tags: z.array(
               tagsToNoteSchema.merge(
                 z.object({
@@ -666,6 +666,7 @@ export const noteRouter = router({
             },
           },
           attachments: true,
+          comments: Boolean(ctx.managedAccess),
           references: ctx.managedAccess ? false : {
             select: {
               toNoteId: true,

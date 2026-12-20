@@ -6,6 +6,8 @@ import { createExpressMiddleware } from '@trpc/server/adapters/express';
 import { createOpenApiExpressMiddleware } from 'trpc-to-openapi';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { LibSQLVector } from '@mastra/libsql';
+import { queryScopedVectors } from '../../aiServer/scopedVectorSearch';
 import type { Context } from '../../context';
 
 const owner: Context = { id: '1', sub: '1', name: 'owner', role: 'superadmin', exp: 0, iat: 0 };
@@ -13,6 +15,9 @@ const otherOwner = { ...owner, id: '2', sub: '2' };
 const tokens = new Map<number, any>();
 const tags = new Map<number, any>();
 const notes = new Map<number, any>();
+const noteFinds: { where: any; select?: any; include?: any }[] = [];
+const privateComment = { id: 91, content: 'fixture comment', guestIP: '192.0.2.1', guestUA: 'fixture browser' };
+
 const relations: { noteId: number; tagId: number }[] = [];
 const clock = new Date();
 const fixture = (id: number, content: string, accountId = 1) => ({
@@ -69,8 +74,12 @@ const db = {
     deleteMany: async () => ({ count: 0 }),
   },
   notes: {
-    findMany: async ({ where, skip = 0, take }: any) => findNotes(where).slice(skip, take === undefined ? undefined : skip + take)
-      .map(row => ({ ...row, tags: relationRows(row.id) })),
+    findMany: async ({ where, skip = 0, take, select, include }: any) => {
+      noteFinds.push({ where, select, include });
+      return findNotes(where).slice(skip, take === undefined ? undefined : skip + take)
+        .map(row => select ? { id: row.id, content: row.content, tags: relationRows(row.id) }
+          : { ...row, tags: relationRows(row.id) });
+    },
     findFirst: async ({ where }: any) => {
       const row = findNotes(where)[0];
       return row ? { ...row, tags: relationRows(row.id) } : null;
@@ -122,6 +131,7 @@ mock.module('../../aiServer/aiModelFactory', () => ({ AiModelFactory: { queryAnd
 mock.module('../../lib/files', () => ({ FileService: {} }));
 mock.module('../../jobs/aiScheduledTaskJob', () => ({ AIScheduledTaskJob: {} }));
 
+const { accountTagPaths, findScopedNoteIds } = await import('../../lib/accessTokenNotes');
 const { authenticateAccessToken, hashAccessToken, matchesTagScope } = await import('../../lib/accessTokens');
 const { createContext } = await import('../../context');
 mock.module('../../routerTrpc/_app', () => ({ userCaller: (ctx: Context) => routes.createCaller(ctx) }));
@@ -156,7 +166,10 @@ beforeAll(async () => {
   const app = express();
   app.use('/api', managedApiGate);
   app.use('/api/trpc', createExpressMiddleware({ router: routes, createContext: ({ req, res }) => createContext(req, res) }));
-  app.use('/api', createOpenApiExpressMiddleware({ router: routes, createContext: ({ req, res }) => createContext(req, res) }));
+  const openApi = createOpenApiExpressMiddleware({ router: routes, createContext: ({ req, res }) => createContext(req, res) });
+  app.use('/api', (req, res, next) => {
+    void openApi(req as Parameters<typeof openApi>[0], res).catch(next);
+  });
   app.use(mcp);
   server = app.listen(0, '127.0.0.1');
   server.on('connection', socket => {
@@ -176,6 +189,7 @@ beforeEach(() => {
   tokens.clear();
   tags.clear();
   notes.clear();
+  noteFinds.length = 0;
   relations.length = 0;
   notes.set(1, fixture(1, 'private'));
   notes.set(2, fixture(2, 'exact #Bot/天衍'));
@@ -244,7 +258,14 @@ test('filters plain and semantic results and blocks out-of-scope detail', async 
   expect((await caller.notes.list({ size: 1, page: 2 })).map(note => note.id)).toEqual([3]);
   expect((await caller.notes.list({})).map(note => note.id)).toEqual([2, 3, 6]);
   expect((await caller.notes.list({ isUseAiQuery: true, searchText: 'query' })).map(note => note.id)).toEqual([2, 3]);
-  expect((await caller.notes.detail({ id: 2 }))?.sharePassword).toBe('');
+  notes.get(2).comments = [privateComment];
+  const detail = await caller.notes.detail({ id: 2 });
+  const [listed] = await caller.notes.list({ size: 1 });
+  expect(detail?.sharePassword).toBe('');
+  for (const note of [detail, listed]) {
+    expect(note?.comments).toEqual([{ id: 91, content: 'fixture comment' }]);
+  }
+  expect((await admin.notes.list({ size: 2 }))[1].comments).toEqual([privateComment]);
   expect((await caller.tags.list()).map(tag => tag.id)).toEqual([2, 5]);
   for (const id of [1, 4, 5, 7]) await denies(caller.notes.detail({ id }));
   expect(matchesTagScope(['#共享'], ['#共享/*'])).toBe(false);
@@ -254,6 +275,46 @@ test('filters plain and semantic results and blocks out-of-scope detail', async 
   await denies(caller.notes.detail({ id: 7 }));
   const wildcard = await asToken((await issue({ readTags: ['#Bot/天衍/*'] })).token);
   expect((await wildcard.notes.detail({ id: 7 }))?.id).toBe(7);
+});
+
+test('hydrates only the scoped page after scanning lightweight candidates', async () => {
+  for (let id = 100; id < 205; id++) notes.set(id, fixture(id, 'unscoped'));
+  notes.set(205, fixture(205, '#Bot/\u5929\u884d'));
+  const caller = await asToken((await issue({ readTags: ['#Bot/\u5929\u884d'] })).token);
+  expect((await caller.notes.list({ page: 2, size: 1 })).map(note => note.id)).toEqual([205]);
+  expect(noteFinds.slice(0, -1)).toHaveLength(2);
+  for (const query of noteFinds.slice(0, -1)) {
+    expect(query.select).toEqual({ id: true, content: true, tags: { select: { tagId: true } } });
+    expect(query.include).toBeUndefined();
+  }
+  expect(noteFinds[noteFinds.length - 1].where.id.in).toEqual([205]);
+  expect(noteFinds[noteFinds.length - 1].include.comments).toBeDefined();
+});
+
+test('scoped LibSQL search fills topK with distinct in-scope notes despite higher ranked decoys', async () => {
+  const { prisma } = await import('../../prisma');
+  const store = new LibSQLVector({ connectionUrl: ':memory:' });
+  const client = store['turso'];
+  try {
+    await store.createIndex({ indexName: 'blinko', dimension: 2 });
+    const vectors = [[1, 0], [1, 0], [0.9, 0.2], [0.85, 0.3], [0.7, 0.5]];
+    const noteIds = [1, 4, 2, 2, 3];
+    for (const [index, vector] of vectors.entries()) {
+      // Keep fixture writes on the same in-memory connection as the queries.
+      await client.execute({
+        sql: 'INSERT INTO blinko (vector_id, embedding, metadata) VALUES (?, vector32(?), ?)',
+        args: [String(index), JSON.stringify(vector), JSON.stringify({ id: noteIds[index] })],
+      });
+    }
+    const ranked = await store.query({ indexName: 'blinko', queryVector: [1, 0], topK: 2 });
+    expect(ranked.map(result => Number(result.metadata?.id)).sort()).toEqual([1, 4]);
+    const scopes = ['#Bot/天衍', '#共享/*'];
+    const ids = await findScopedNoteIds(prisma, { accountId: 1 }, [{ id: 'asc' }], scopes, await accountTagPaths(prisma, 1));
+    const results = await queryScopedVectors(store, [1, 0], ids, 2, 0.4);
+    expect(results.map(result => result.metadata?.id)).toEqual([2, 3]);
+  } finally {
+    client.close();
+  }
 });
 
 test('applies create and update independently, rejecting out-of-scope and detached tags', async () => {
@@ -321,8 +382,10 @@ test('MCP discovery and dispatch follow permission edits within an existing sess
   try {
     const tools = async () => (await client.listTools()).tools.map(tool => tool.name).sort();
     expect(await tools()).toEqual(['searchBlinko']);
+    notes.get(2).comments = [privateComment];
     const read = await client.callTool({ name: 'searchBlinko', arguments: {} });
     expect((read.structuredContent as any).notes.map(note => note.id)).toEqual([2]);
+    expect((read.structuredContent as any).notes[0].comments).toEqual([{ id: 91, content: 'fixture comment' }]);
     for (const name of ['createBlinko', 'updateBlinko', 'deleteBlinko']) {
       await expect(client.callTool({ name, arguments: {} })).rejects.toMatchObject({ code: -32602 });
     }
@@ -333,7 +396,13 @@ test('MCP discovery and dispatch follow permission edits within an existing sess
     const update = await client.callTool({ name: 'updateBlinko', arguments: { id: 2, content: 'bad update' } });
     expect(update.isError).toBe(true);
     await admin.accessTokens.update({ id: access.id, actions: ['update'] });
-    const recycle = await client.callTool({ name: 'updateBlinko', arguments: { id: 2, content: 'mcp #Bot/??', isRecycle: true } });
+    const authorizedUpdate = { id: 2, content: 'mcp #Bot/天衍' };
+    const updated = await client.callTool({ name: 'updateBlinko', arguments: authorizedUpdate });
+    expect(updated.isError).toBeFalsy();
+    expect(notes.get(2).content).toBe(authorizedUpdate.content);
+    const recycle = await client.callTool({
+      name: 'updateBlinko', arguments: { ...authorizedUpdate, isRecycle: true },
+    });
     expect(recycle.isError).toBe(true);
     expect(notes.get(2).isRecycle).toBe(false);
     await admin.accessTokens.update({ id: access.id, actions: [] });

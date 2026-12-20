@@ -229,7 +229,7 @@ export class AiService {
 
   static async enhanceQuery({ query, ctx }: { query: string; ctx: Context }) {
     try {
-      const { notes } = await AiModelFactory.queryVector(query, Number(ctx.id));
+      const { notes } = await AiModelFactory.queryVector(query, Number(ctx.id), undefined, ctx.managedAccess?.readTags);
       return notes;
     } catch (error) {
       console.error('Error in enhanceQuery:', error);

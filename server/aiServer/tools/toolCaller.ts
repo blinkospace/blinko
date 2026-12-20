@@ -28,7 +28,9 @@ export const createToolCaller = async ({
     if (user?.managedAccess && !user.managedAccess.channels.includes('mcp')) {
       throw new Error('Forbidden');
     }
-    if (!user?.sub || !user.name || user.requiresTwoFactor) throw new Error('Unauthorized');
+    if (!user?.sub || !user.name || ('requiresTwoFactor' in user && user.requiresTwoFactor)) {
+      throw new Error('Unauthorized');
+    }
     if (accountId && String(accountId) !== String(user.sub)) throw new Error('Unauthorized');
     return userCaller({ ...user, id: String(user.sub) });
   }

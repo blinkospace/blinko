@@ -3,7 +3,7 @@ import type { Prisma } from '@prisma/client';
 import type { Context } from '../context';
 import { matchesTagScope, type TokenAction } from './accessTokens';
 
-export function noteHashtags(content: string) {
+export function noteHashtags(content: string): string[] {
   return content.replace(/\\\\/g, '').replace(/```[\s\S]*?```/g, '')
     .match(/(?<=\s|^)#[^\s#]+(?=\s|$)/g) ?? [];
 }
@@ -56,6 +56,27 @@ export async function accountTagPaths(db: Db, accountId: number) {
   }));
 }
 
+export async function findScopedNoteIds(
+  db: Db, where: Prisma.notesWhereInput, orderBy: Prisma.notesOrderByWithRelationInput[],
+  scopes: string[], paths: Map<number, string>, offset = 0, size = Infinity,
+) {
+  const ids: number[] = [];
+  let matched = 0;
+  const batchSize = 100;
+  for (let skip = 0; ids.length < size; skip += batchSize) {
+    const batch = await db.notes.findMany({
+      where, orderBy, skip, take: batchSize,
+      select: { id: true, content: true, tags: { select: { tagId: true } } },
+    });
+    for (const note of batch) {
+      if (noteMatchesScope(note, scopes, paths) && matched++ >= offset) ids.push(note.id);
+      if (ids.length >= size) break;
+    }
+    if (batch.length < batchSize) break;
+  }
+  return ids;
+}
+
 export async function assertManagedWrite(db: Db, ctx: Context, ids: number[], newContent?: string | null) {
   const access = ctx.managedAccess;
   if (!access) return;
@@ -77,6 +98,10 @@ export function scrubManagedNote<T extends object>(note: T): T {
   // References and share metadata can disclose other notes or credentials.
   for (const key of ['references', 'referencedBy', 'internalShares', 'shareEncryptedUrl']) {
     delete safe[key];
+  }
+  if ('comments' in safe && Array.isArray(safe.comments)) {
+    const comments = safe.comments.map(({ guestIP, guestUA, ...comment }) => comment);
+    Object.assign(safe, { comments });
   }
   if ('sharePassword' in safe) Object.assign(safe, { sharePassword: '' });
   return safe;

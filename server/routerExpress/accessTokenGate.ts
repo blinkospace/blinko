@@ -2,7 +2,7 @@ import type { Request, RequestHandler } from 'express';
 import { authenticateAccessToken, managedCredential, recordAccessTokenUse } from '../lib/accessTokens';
 
 type AccessIdentity = NonNullable<Awaited<ReturnType<typeof authenticateAccessToken>>>;
-const identities = new WeakMap<Request, AccessIdentity>();
+const identities = new WeakMap<object, AccessIdentity>();
 
 export function getApiAccessIdentity(req: Request) {
   return identities.get(req);
