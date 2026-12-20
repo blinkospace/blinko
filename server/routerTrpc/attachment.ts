@@ -37,6 +37,15 @@ const mapAttachmentResult = (item: any): AttachmentResult => ({
   folderName: item.folder_name
 });
 
+// Paths are comma separated. Prisma uses LIKE for startsWith, so escape
+// pattern characters only in the descendant prefix.
+const inFolder = (folderPath: string) => ({
+  OR: [
+    { perfixPath: folderPath },
+    { perfixPath: { startsWith: folderPath.replace(/[\\%_]/g, '\\$&') + ',' } }
+  ]
+});
+
 export const attachmentsRouter = router({
   createFolder: authProcedure
     .input(z.object({
@@ -279,9 +288,7 @@ export const attachmentsRouter = router({
                   accountId: Number(ctx.id)
                 }
               ],
-              perfixPath: {
-                startsWith: oldFolderPath
-              }
+              AND: inFolder(oldFolderPath)
             }
           });
 
@@ -414,9 +421,7 @@ export const attachmentsRouter = router({
               note: {
                 accountId: Number(ctx.id)
               },
-              perfixPath: {
-                startsWith: folderPath
-              }
+              ...inFolder(folderPath)
             }
           });
 
