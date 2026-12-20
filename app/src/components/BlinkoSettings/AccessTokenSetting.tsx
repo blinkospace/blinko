@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Button, Card, CardBody, Chip, Switch } from '@heroui/react';
+import { Button, Card, CardBody, Chip, Switch, Input, Select, SelectItem } from '@heroui/react';
 import { useTranslation } from 'react-i18next';
 import type { RouterOutput } from '../../../../server/routerTrpc/_app';
 import { api } from '@/lib/trpc';
@@ -8,12 +8,14 @@ import { AccessTokenDialogs } from './AccessTokenDialogs';
 
 export type TokenItem = RouterOutput['accessTokens']['list'][number];
 export type TokenDialog =
-  | { kind: 'edit'; item?: TokenItem }
+  | { kind: 'edit'; item?: TokenItem; template?: TokenItem }
   | { kind: 'secret'; token: string; channels: string[] }
   | { kind: 'revoke' | 'delete'; item: TokenItem };
 
 export function AccessTokenSetting() {
   const { t, i18n } = useTranslation();
+  const [search, setSearch] = useState('');
+  const [status, setStatus] = useState('all');
   const [items, setItems] = useState<TokenItem[]>();
   const [dialog, setDialog] = useState<TokenDialog>();
   const [busy, setBusy] = useState(false);
@@ -53,6 +55,12 @@ export function AccessTokenSetting() {
     </div>
   );
 
+  const filtered = items?.filter(item => {
+    const enabled = item.enabled && !item.revokedAt;
+    return (status === 'all' || (status === 'enabled' ? enabled : !enabled))
+      && [item.name, item.tokenPrefix, ...item.readTags, ...item.writeTags].some(value => value.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
+  });
+
   return (
     <section className="flex flex-col gap-4">
       <MasterTokenCard />
@@ -65,9 +73,16 @@ export function AccessTokenSetting() {
           {t('access-token-new')}
         </Button>
       </div>
+      <div className="flex flex-wrap gap-2">
+        <Input size="sm" className="min-w-48 flex-1" aria-label={t('access-token-search')} placeholder={t('access-token-search')} value={search} onValueChange={setSearch} isClearable onClear={() => setSearch('')} />
+        <Select size="sm" className="w-36" aria-label={t('access-token-filter')} selectedKeys={[status]} disallowEmptySelection onSelectionChange={keys => { if (keys !== 'all') setStatus(String([...keys][0] ?? 'all')); }}>
+          {['all', 'enabled', 'disabled'].map(key => <SelectItem key={key}>{t('access-token-filter-' + key)}</SelectItem>)}
+        </Select>
+      </div>
+      {items?.length !== 0 && filtered?.length === 0 && <p className="text-default-600">{t('access-token-no-match')}</p>}
       {error && <div role="alert" className="text-danger">{error}</div>}
       {items?.length === 0 && <p className="text-default-600">{t('access-token-empty')}</p>}
-      {items?.map(item => (
+      {filtered?.map(item => (
         <Card key={item.id} shadow="none" className="border border-default-200">
           <CardBody className="gap-3">
             <div className="flex flex-wrap justify-between gap-2">
@@ -100,6 +115,7 @@ export function AccessTokenSetting() {
                 <Button size="sm" variant="flat" isDisabled={busy} onPress={() => setDialog({ kind: 'edit', item })}>{t('access-token-edit')}</Button>
                 <Button size="sm" variant="light" color="danger" isDisabled={busy} onPress={() => setDialog({ kind: 'revoke', item })}>{t('access-token-revoke')}</Button>
               </>}
+                <Button size="sm" variant="light" isDisabled={busy} onPress={() => setDialog({ kind: 'edit', template: { ...item, name: item.name + t('access-token-copy-suffix') } })}>{t('access-token-clone')}</Button>
               <Button size="sm" variant="light" color="danger" isDisabled={busy} onPress={() => setDialog({ kind: 'delete', item })}>{t('access-token-delete')}</Button>
             </div>
           </CardBody>

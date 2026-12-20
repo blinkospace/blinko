@@ -940,5 +940,14 @@
   "access-token-custom-help": "留空自动生成强随机密钥；自定义至少 16 位字母、数字、_ 或 -，自动补 blk_ 前缀。",
   "access-token-custom-invalid": "密钥需为 16–256 位字母、数字、_ 或 -（不含 blk_ 前缀）。",
   "access-token-secret-conflict": "该密钥已被使用，请更换后重试。",
-  "access-token-tag-load-error": "标签列表加载失败，仍可手动添加标签。"
+  "access-token-tag-load-error": "标签列表加载失败，仍可手动添加标签。",
+  "access-token-clone": "复制权限",
+  "access-token-copy-suffix": " - 副本",
+  "access-token-search": "搜索名称、前缀或 #标签",
+  "access-token-filter": "令牌状态",
+  "access-token-filter-all": "全部",
+  "access-token-filter-enabled": "已启用",
+  "access-token-filter-disabled": "已停用",
+  "access-token-no-match": "没有匹配的令牌。",
+  "access-token-tag-search": "搜索标签..."
 }

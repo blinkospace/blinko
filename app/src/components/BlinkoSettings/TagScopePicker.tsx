@@ -7,6 +7,7 @@ export function TagScopePicker({ label, options, value, restricted, onRestricted
   onRestricted: (value: boolean) => void; onChange: (values: string[]) => void;
 }) {
   const { t } = useTranslation();
+  const [search, setSearch] = useState('');
   const [draft, setDraft] = useState('');
   const [invalid, setInvalid] = useState(false);
   const add = () => {
@@ -21,8 +22,9 @@ export function TagScopePicker({ label, options, value, restricted, onRestricted
       <Button size="sm" aria-pressed={restricted} color={restricted ? 'primary' : 'default'} variant="flat" onPress={() => onRestricted(true)}>{t('access-token-specific-tags')}</Button>
     </div>
     {restricted && <>
+      <Input size="sm" className="mb-2" aria-label={t('access-token-tag-search')} placeholder={t('access-token-tag-search')} value={search} onValueChange={setSearch} isClearable onClear={() => setSearch('')} />
       <div className="flex max-h-28 flex-wrap gap-2 overflow-y-auto" role="group" aria-label={label}>
-        {[...new Set([...options, ...value])].map(tag => <Button key={tag} size="sm" variant="flat" color={value.includes(tag) ? 'primary' : 'default'} aria-pressed={value.includes(tag)} onPress={() => onChange(value.includes(tag) ? value.filter(v => v !== tag) : [...value, tag])}>{tag}</Button>)}
+        {[...new Set([...options, ...value])].filter(tag => tag.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())).map(tag => <Button key={tag} size="sm" variant="flat" color={value.includes(tag) ? 'primary' : 'default'} aria-pressed={value.includes(tag)} onPress={() => onChange(value.includes(tag) ? value.filter(v => v !== tag) : [...value, tag])}>{tag}</Button>)}
       </div>
       <div className="my-2 flex flex-wrap gap-1">{value.map(tag => <Chip key={tag} size="sm" onClose={() => onChange(value.filter(v => v !== tag))}>{tag}</Chip>)}</div>
       <div className="flex items-start gap-2"><Input size="sm" aria-label={t('access-token-add-tag')} placeholder="#..." value={draft} onValueChange={setDraft} isInvalid={invalid} errorMessage={t('access-token-invalid-tags')} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); add(); } }} /><Button size="sm" onPress={add}>{t('access-token-add-tag')}</Button></div>

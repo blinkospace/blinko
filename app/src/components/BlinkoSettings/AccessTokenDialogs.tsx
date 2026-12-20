@@ -45,7 +45,7 @@ export function AccessTokenDialogs({ dialog, busy, error, onClose, setDialog, ch
       hideCloseButton={busy} scrollBehavior="inside" size="lg">
       <ModalContent className="flex max-h-[85vh] flex-col overflow-hidden">
         <ModalHeader className="shrink-0">{t(title)}</ModalHeader>
-        {dialog.kind === 'edit' ? <TokenForm item={dialog.item} busy={busy} error={error} onClose={onClose}
+        {dialog.kind === 'edit' ? <TokenForm item={dialog.item} template={dialog.template} busy={busy} error={error} onClose={onClose}
           submit={async input => change(async () => {
             if (dialog.item) {
               await api.accessTokens.update.mutate({ ...input, id: dialog.item.id });
@@ -95,11 +95,12 @@ type FormInput = {
   expiresAt: Date | null;
 };
 
-function TokenForm({ item, busy, error, onClose, submit }: {
-  item?: TokenItem; busy: boolean; error: string; onClose: () => void; submit: (input: FormInput) => Promise<void>;
+function TokenForm({ item, template, busy, error, onClose, submit }: {
+  item?: TokenItem; template?: TokenItem; busy: boolean; error: string; onClose: () => void; submit: (input: FormInput) => Promise<void>;
 }) {
   const { t } = useTranslation();
-  const [name, setName] = useState(item?.name ?? '');
+  const seed = item ?? template;
+  const [name, setName] = useState(seed?.name ?? '');
   const [customSecret, setCustomSecret] = useState('');
   const [options, setOptions] = useState<string[]>([]);
   const [tagError, setTagError] = useState(false);
@@ -113,13 +114,13 @@ function TokenForm({ item, busy, error, onClose, submit }: {
       setOptions([...new Set(paths.flatMap(path => [path, path.split('/')[0] + '/*']))].sort());
     }).catch(() => setTagError(true));
   }, []);
-  const [readRestricted, setReadRestricted] = useState(Boolean(item?.readTags.length));
-  const [writeRestricted, setWriteRestricted] = useState(Boolean(item?.writeTags.length));
-  const [selectedChannels, setChannels] = useState(channels.filter(channel => !item || item.channels.includes(channel)));
-  const [selectedActions, setActions] = useState(actions.filter(action => item ? item.actions.includes(action) : action !== 'delete'));
-  const [read, setRead] = useState(item?.readTags.join(', ') ?? '');
-  const [write, setWrite] = useState(item?.writeTags.join(', ') ?? '');
-  const [expires, setExpires] = useState(item ? 'keep' : 'never');
+  const [readRestricted, setReadRestricted] = useState(Boolean(seed?.readTags.length));
+  const [writeRestricted, setWriteRestricted] = useState(Boolean(seed?.writeTags.length));
+  const [selectedChannels, setChannels] = useState(channels.filter(channel => !seed || seed.channels.includes(channel)));
+  const [selectedActions, setActions] = useState(actions.filter(action => seed ? seed.actions.includes(action) : action !== 'delete'));
+  const [read, setRead] = useState(seed?.readTags.join(', ') ?? '');
+  const [write, setWrite] = useState(seed?.writeTags.join(', ') ?? '');
+  const [expires, setExpires] = useState(seed ? 'keep' : 'never');
   const readTags = splitTags(read);
   const writeTags = splitTags(write);
   const hasInvalidTags = (tags: string[]) => tags.length > 100 || tags.some(tag => tag.length > 200 || !tagPattern.test(tag));
@@ -132,7 +133,7 @@ function TokenForm({ item, busy, error, onClose, submit }: {
     <form className="flex min-h-0 flex-1 flex-col overflow-hidden" onSubmit={event => {
       event.preventDefault();
       if (invalid || busy) return;
-      const expiresAt = expires === 'keep' ? (item?.expiresAt ? new Date(item.expiresAt) : null)
+      const expiresAt = expires === 'keep' ? (seed?.expiresAt ? new Date(seed.expiresAt) : null)
         : expires === 'never' ? null : new Date(Date.now() + Number(expires) * 86_400_000);
       void submit({ name: name.trim(), ...(!item && customSecret ? { customSecret } : {}), channels: selectedChannels, actions: selectedActions, readTags, writeTags, expiresAt });
     }}>
@@ -157,7 +158,7 @@ function TokenForm({ item, busy, error, onClose, submit }: {
         {!item && <Input type="password" autoComplete="new-password" label={t('access-token-custom-secret')} description={t('access-token-custom-help')} value={customSecret} onValueChange={setCustomSecret} isInvalid={invalidSecret} errorMessage={t('access-token-custom-invalid')} />}
         <Select label={t('access-token-expires')} selectedKeys={[expires]} disallowEmptySelection
           onSelectionChange={keys => { if (keys !== 'all') setExpires(String([...keys][0] ?? expires)); }}>
-          {(item ? ['keep', ...expiryChoices] : expiryChoices).map(choice =>
+          {(seed ? ['keep', ...expiryChoices] : expiryChoices).map(choice =>
             <SelectItem key={choice}>{t('access-token-' + choice)}</SelectItem>)}
         </Select>
         {error && <p role="alert" className="text-danger">{error}</p>}
