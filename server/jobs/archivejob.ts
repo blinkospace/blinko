@@ -11,7 +11,7 @@ export class ArchiveJob extends BaseScheduleJob {
   protected static async RunTask() {
     try {
       const config = await adminCaller.config.list()
-      let autoArchivedDays = config.autoArchivedDays ?? 30
+      let autoArchivedDays = config.autoArchivedDays ?? 90
       const notes = await prisma.notes.findMany({
         where: {
           type: NoteType.BLINKO,
