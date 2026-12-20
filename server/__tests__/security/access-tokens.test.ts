@@ -43,6 +43,7 @@ const db = {
       tokens.set(id, row);
       return selectToken(row, select);
     },
+    findFirst: async ({ where }: any) => findTokens(where)[0] ?? null,
     findUnique: async ({ where }: any) => [...tokens.values()].find(row => row.tokenHash === where.tokenHash) ?? null,
     findMany: async ({ where, select }: any) => findTokens(where).map(row => selectToken(row, select)),
     updateMany: async ({ where, data }: any) => {
@@ -126,9 +127,16 @@ mock.module('../../prisma', () => ({ prisma: db }));
 mock.module('../../../prisma/seed', () => ({ hashPassword: mock(), verifyPassword: mock() }));
 mock.module('../../../prisma/seedData', () => ({ createSeed: mock() }));
 mock.module('../../routerExpress/auth/config', () => ({ reinitializeOAuthStrategies: mock() }));
-mock.module('../../aiServer', () => ({ AiService: { enhanceQuery: async () => [...notes.values()] } }));
+const completions = mock(async () => ({ result: { fullStream: (async function* () { yield { type: 'text-delta' }; })() }, notes: [] }));
+mock.module('../../aiServer', () => ({ AiService: { enhanceQuery: async () => [...notes.values()], completions } }));
+mock.module('../../jobs/rebuildEmbeddingJob', () => ({ RebuildEmbeddingJob: {} }));
 mock.module('../../aiServer/aiModelFactory', () => ({ AiModelFactory: { queryAndDeleteVectorById: mock() } }));
-mock.module('../../lib/files', () => ({ FileService: {} }));
+const uploadFileStream = mock(async ({ stream, accountId }: { stream: ReadableStream; accountId: number }) => {
+  expect(await new Response(stream).text()).toBe('upload test');
+  expect(accountId).toBe(1);
+  return { path: '/api/file/test.txt' };
+});
+mock.module('../../lib/files', () => ({ FileService: { uploadFileStream } }));
 mock.module('../../jobs/aiScheduledTaskJob', () => ({ AIScheduledTaskJob: {} }));
 
 const { accountTagPaths, findScopedNoteIds } = await import('../../lib/accessTokenNotes');
@@ -142,9 +150,11 @@ const { tagRouter } = await import('../../routerTrpc/tag');
 const { userRouter } = await import('../../routerTrpc/user');
 const { configRouter } = await import('../../routerTrpc/config');
 const { commentRouter } = await import('../../routerTrpc/comment');
-const routes = router({ accessTokens: accessTokenRouter, notes: noteRouter, tags: tagRouter, users: userRouter, config: configRouter, comments: commentRouter });
+const { aiRouter } = await import('../../routerTrpc/ai');
+const routes = router({ ai: aiRouter, accessTokens: accessTokenRouter, notes: noteRouter, tags: tagRouter, users: userRouter, config: configRouter, comments: commentRouter });
 const { default: mcp } = await import('../../routerExpress/mcp');
 const { managedApiGate } = await import('../../routerExpress/accessTokenGate');
+const { default: upload } = await import('../../routerExpress/file/upload');
 
 const admin = routes.createCaller(owner);
 const authHeaders = (token: string) => ({ Authorization: 'Bearer ' + token });
@@ -165,6 +175,7 @@ const sockets = new Set<Socket>();
 beforeAll(async () => {
   const app = express();
   app.use('/api', managedApiGate);
+  app.use('/api/file/upload', upload);
   app.use('/api/trpc', createExpressMiddleware({ router: routes, createContext: ({ req, res }) => createContext(req, res) }));
   const openApi = createOpenApiExpressMiddleware({ router: routes, createContext: ({ req, res }) => createContext(req, res) });
   app.use('/api', (req, res, next) => {
@@ -207,7 +218,7 @@ test('creates a randomized credential, returns the secret once, and stores only 
   const created = await issue();
   expect(created.token).toMatch(/^blk_[0-9a-f]{64}$/);
   expect(created.tokenPrefix).toBe(created.token.slice(0, 12));
-  expect(created.actions).toEqual(['read', 'create', 'update']);
+  expect(created.actions).toEqual(['read', 'create', 'update', 'comment', 'ai']);
   expect(tokens.get(created.id).tokenHash).toBe(hashAccessToken(created.token));
   expect(JSON.stringify([...tokens.values()])).not.toContain(created.token);
   const [row] = await admin.accessTokens.list();
@@ -431,4 +442,116 @@ test('custom secret rejects weak, invalid and duplicate values', async () => {
   }
   await issue({ customSecret: 'unique_secret_12345678' });
   await expect(issue({ customSecret: 'blk_unique_secret_12345678' })).rejects.toMatchObject({ code: 'CONFLICT' });
+});
+
+
+const matrix = [
+  { tag: '#\u5171\u4eab/*', actions: ['read'] as const },
+  { tag: '#Bot/\u5929\u884d', actions: ['read', 'create', 'update'] as const },
+  { tag: '#Bot/\u5929\u884d/\u8349\u7a3f', actions: ['read', 'delete'] as const },
+].map(rule => ({ tag: rule.tag, actions: [...rule.actions] }));
+
+test('matrix derives compatibility scopes and ignores contradictory global CRUD', async () => {
+  const created = await issue({ tagRules: matrix, actions: ['upload', 'share'], readTags: ['#outside'], writeTags: ['#outside'] });
+  expect(created.readTags).toEqual(matrix.map(rule => rule.tag));
+  expect(created.writeTags).toEqual(matrix.slice(1).map(rule => rule.tag));
+  expect(created.actions).toEqual(['upload', 'share', 'read', 'create', 'update', 'delete']);
+  const caller = await asToken(created.token);
+  expect((await caller.notes.list({})).map(note => note.id)).toEqual([2, 3, 6]);
+  await denies(caller.notes.detail({ id: 7 }));
+});
+
+test('matrix separates create and update from a read-only tag', async () => {
+  const caller = await asToken((await issue({ tagRules: matrix, actions: [] })).token);
+  await denies(caller.notes.upsert({ content: 'only read #\u5171\u4eab/new' }));
+  await denies(caller.notes.upsert({ id: 3, content: 'move #Bot/\u5929\u884d' }));
+  await denies(caller.notes.upsert({ id: 2, content: 'move #\u5171\u4eab/new' }));
+  expect(await caller.notes.upsert({ id: 2, content: 'updated #Bot/\u5929\u884d' })).toEqual({ id: 2 });
+  expect((await caller.notes.upsert({ content: 'create #Bot/\u5929\u884d' })).id).toBeDefined();
+});
+
+test('matrix deletion requires every target to match a delete row', async () => {
+  notes.set(8, fixture(8, 'draft #Bot/\u5929\u884d/\u8349\u7a3f'));
+  const caller = await asToken((await issue({ tagRules: matrix, actions: [] })).token);
+  await denies(caller.notes.trashMany({ ids: [2, 8] }));
+  await denies(caller.notes.deleteMany({ ids: [3, 8] }));
+  await denies(caller.notes.upsert({ id: 2, isRecycle: true }));
+  expect(notes.get(8).isRecycle).toBe(false);
+  await caller.notes.upsert({ id: 8, isRecycle: true });
+  expect(notes.get(8).isRecycle).toBe(true);
+  await caller.notes.deleteMany({ ids: [8] });
+  expect(notes.has(8)).toBe(false);
+});
+
+test('matrix edit recalculates all compatibility fields while keeping requested capabilities', async () => {
+  const token = await issue({ tagRules: matrix, actions: ['comment'] });
+  await admin.accessTokens.update({ id: token.id, tagRules: [matrix[0]] });
+  const [updated] = await admin.accessTokens.list();
+  expect(updated.actions).toEqual(['comment', 'read']);
+  expect(updated.readTags).toEqual([matrix[0].tag]);
+  expect(updated.writeTags).toEqual([]);
+  await denies((await asToken(token.token)).notes.upsert({ content: '#Bot/\u5929\u884d' }));
+});
+
+test('comment capability is independent of create and requires readable content', async () => {
+  const blocked = await asToken((await issue({ tagRules: matrix, actions: [] })).token);
+  await denies(blocked.comments.create({ noteId: 2, content: 'blocked' }));
+  const allowed = await asToken((await issue({ tagRules: [matrix[0]], actions: ['comment'] })).token);
+  await denies(allowed.comments.create({ noteId: 2, content: 'private' }));
+  expect(await allowed.comments.create({ noteId: 3, content: 'readable' })).toBe(true);
+});
+
+test('upload capability admits the real multipart route only through API', async () => {
+  const send = async (token: string) => {
+    const body = new FormData();
+    body.append('file', new Blob(['upload test'], { type: 'text/plain' }), 'test.txt');
+    return fetch(base + '/api/file/upload', { method: 'POST', headers: authHeaders(token), body });
+  };
+  expect((await send((await issue({ tagRules: [], actions: ['read'] })).token)).status).toBe(403);
+  expect((await send((await issue({ tagRules: [], actions: ['upload'], channels: ['mcp'] })).token)).status).toBe(403);
+  expect((await send((await issue({ tagRules: [], actions: ['upload'] })).token)).status).toBe(200);
+});
+
+test('AI capability separates semantic search and chat from keyword search', async () => {
+  const search = { isUseAiQuery: true, searchText: 'fixture' };
+  const blocked = await asToken((await issue({ tagRules: matrix, actions: [] })).token);
+  expect((await blocked.notes.list({ searchText: 'fixture' })).length).toBeGreaterThan(0);
+  await denies(blocked.notes.list(search));
+  await denies(blocked.ai.completions({ question: 'fixture', conversations: [] }));
+  const allowed = await asToken((await issue({ tagRules: [matrix[0]], actions: ['ai'] })).token);
+  expect((await allowed.notes.list(search)).map(note => note.id)).toEqual([3]);
+  const chunks = await allowed.ai.completions({ question: 'fixture', conversations: [] });
+  let count = 0;
+  for await (const _ of chunks) count++;
+  expect(count).toBe(2);
+});
+
+test('share capability protects dedicated sharing and both upsert paths', async () => {
+  const blocked = await asToken((await issue({ tagRules: matrix, actions: [] })).token);
+  await denies(blocked.notes.shareNote({ id: 2 }));
+  await denies(blocked.notes.upsert({ id: 2, isShare: true }));
+  await denies(blocked.notes.upsert({ content: 'new #Bot/\u5929\u884d', isShare: true }));
+  const allowed = await asToken((await issue({ tagRules: matrix, actions: ['share'] })).token);
+  await denies(allowed.notes.shareNote({ id: 1 }));
+  const result = await allowed.notes.shareNote({ id: 2, password: 'fixture' });
+  expect(result.isShare).toBe(true);
+  expect(result.sharePassword).toBe('');
+  expect((await allowed.notes.upsert({ content: 'new #Bot/\u5929\u884d', isShare: true })).id).toBeDefined();
+});
+
+test('MCP exposes only the row actions and explicit comment grant', async () => {
+  const access = await issue({ tagRules: [matrix[0]], actions: [], channels: ['mcp'] });
+  const client = new Client({ name: 'matrix-mcp-test', version: '1' });
+  await client.connect(new StreamableHTTPClientTransport(new URL(base + '/mcp'), {
+    requestInit: { headers: authHeaders(access.token) },
+  }));
+  try {
+    expect((await client.listTools()).tools.map(tool => tool.name)).toEqual(['searchBlinko']);
+    const denied = await client.callTool({ name: 'searchBlinko', arguments: { searchText: 'fixture', isUseAiQuery: true } });
+    expect(denied.isError).toBe(true);
+    await admin.accessTokens.update({ id: access.id, actions: ['comment'] });
+    expect((await client.listTools()).tools.map(tool => tool.name).sort()).toEqual(['createComment', 'searchBlinko']);
+  } finally {
+    await client.close();
+  }
 });

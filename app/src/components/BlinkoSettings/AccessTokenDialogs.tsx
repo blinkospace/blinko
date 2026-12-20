@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import copyToClipboard from 'copy-to-clipboard';
 import {
   Button, Checkbox, Input, Modal, ModalBody, ModalContent, ModalFooter, ModalHeader,
@@ -6,15 +6,15 @@ import {
 } from '@heroui/react';
 import { useTranslation } from 'react-i18next';
 import { api } from '@/lib/trpc';
-import { TagScopePicker } from './TagScopePicker';
+import {
+  AccessTokenCapabilities, AccessTokenMatrix, capabilities, noteActions, readMatrix,
+  type Capability, type TagRule,
+} from './AccessTokenMatrix';
 import { getBlinkoEndpoint } from '@/lib/blinkoEndpoint';
 import type { TokenDialog, TokenItem } from './AccessTokenSetting';
 
 const channels = ['api', 'mcp'] as const;
-const actions = ['read', 'create', 'update', 'delete'] as const;
 const expiryChoices = ['never', '30', '90', '365'] as const;
-const splitTags = (input: string) => [...new Set(input.split(/[,，\n]+/).map(tag => tag.trim()).filter(Boolean))];
-const tagPattern = /^#[^/#*\s,]+(?:\/[^/#*\s,]+)*(?:\/\*)?$/;
 
 type Props = {
   dialog: TokenDialog;
@@ -89,7 +89,8 @@ type FormInput = {
   name: string;
   customSecret?: string;
   channels: (typeof channels)[number][];
-  actions: (typeof actions)[number][];
+  actions: ((typeof noteActions)[number] | Capability)[];
+  tagRules?: TagRule[];
   readTags: string[];
   writeTags: string[];
   expiresAt: Date | null;
@@ -102,30 +103,24 @@ function TokenForm({ item, template, busy, error, onClose, submit }: {
   const seed = item ?? template;
   const [name, setName] = useState(seed?.name ?? '');
   const [customSecret, setCustomSecret] = useState('');
-  const [options, setOptions] = useState<string[]>([]);
-  const [tagError, setTagError] = useState(false);
-  useEffect(() => {
-    api.tags.list.query().then(tags => {
-      const paths = tags.map(tag => {
-        const names = [tag.name]; const visited = new Set([tag.id]); let parent = tag.parent;
-        while (parent) { const next = tags.find(t => t.id === parent); if (!next || visited.has(next.id)) break; visited.add(next.id); names.unshift(next.name); parent = next.parent; }
-        return '#' + names.join('/');
-      });
-      setOptions([...new Set(paths.flatMap(path => [path, path.split('/')[0] + '/*']))].sort());
-    }).catch(() => setTagError(true));
-  }, []);
-  const [readRestricted, setReadRestricted] = useState(Boolean(seed?.readTags.length));
-  const [writeRestricted, setWriteRestricted] = useState(Boolean(seed?.writeTags.length));
+  const initialRules = readMatrix(seed?.tagRules);
+  const legacyScopes = Boolean(seed && !initialRules.length && (seed.readTags.length || seed.writeTags.length));
+  const initialMode = !seed || initialRules.length ? 'matrix' : legacyScopes ? 'legacy' : 'global';
+  const [mode, setMode] = useState<'global' | 'matrix' | 'legacy'>(initialMode);
+  const [rules, setRules] = useState(initialRules);
   const [selectedChannels, setChannels] = useState(channels.filter(channel => !seed || seed.channels.includes(channel)));
-  const [selectedActions, setActions] = useState(actions.filter(action => seed ? seed.actions.includes(action) : action !== 'delete'));
-  const [read, setRead] = useState(seed?.readTags.join(', ') ?? '');
-  const [write, setWrite] = useState(seed?.writeTags.join(', ') ?? '');
+  const [selectedActions, setActions] = useState(noteActions.filter(action => seed ? seed.actions.includes(action) : action !== 'delete'));
+  const initialCapabilities = capabilities.filter(action => seed ? seed.actions.includes(action)
+    || (seed.tagRules == null && action === 'comment' && seed.actions.includes('create'))
+    : action === 'comment' || action === 'ai');
+  const [enabled, setEnabled] = useState(initialCapabilities);
+  const preserveLegacy = Boolean(seed && seed.tagRules == null && mode === initialMode
+    && noteActions.every(action => selectedActions.includes(action) === seed.actions.includes(action))
+    && capabilities.every(action => enabled.includes(action) === initialCapabilities.includes(action)));
   const [expires, setExpires] = useState(seed ? 'keep' : 'never');
-  const readTags = splitTags(read);
-  const writeTags = splitTags(write);
-  const hasInvalidTags = (tags: string[]) => tags.length > 100 || tags.some(tag => tag.length > 200 || !tagPattern.test(tag));
   const invalidSecret = !!customSecret && (!/^(?:blk_)?[A-Za-z0-9_-]+$/.test(customSecret) || customSecret.replace(/^blk_/, '').length < 16 || customSecret.replace(/^blk_/, '').length > 256);
-  const invalid = invalidSecret || (readRestricted && !readTags.length) || (writeRestricted && !writeTags.length) || !name.trim() || !selectedChannels.length || hasInvalidTags(readTags) || hasInvalidTags(writeTags);
+  const invalid = invalidSecret || !name.trim() || !selectedChannels.length
+    || (mode === 'matrix' && !rules.some(rule => rule.actions.length));
   const toggle = <T extends string,>(values: T[], value: T, checked: boolean) =>
     checked ? [...values, value] : values.filter(item => item !== value);
 
@@ -135,26 +130,43 @@ function TokenForm({ item, template, busy, error, onClose, submit }: {
       if (invalid || busy) return;
       const expiresAt = expires === 'keep' ? (seed?.expiresAt ? new Date(seed.expiresAt) : null)
         : expires === 'never' ? null : new Date(Date.now() + Number(expires) * 86_400_000);
-      void submit({ name: name.trim(), ...(!item && customSecret ? { customSecret } : {}), channels: selectedChannels, actions: selectedActions, readTags, writeTags, expiresAt });
+      void submit({
+        name: name.trim(), ...(!item && customSecret ? { customSecret } : {}), channels: selectedChannels,
+        actions: [...selectedActions, ...(preserveLegacy ? [] : enabled)],
+        ...(preserveLegacy ? {} : { tagRules: mode === 'matrix' ? rules : [] }),
+        readTags: mode === 'legacy' ? (seed?.readTags ?? []) : [],
+        writeTags: mode === 'legacy' ? (seed?.writeTags ?? []) : [], expiresAt,
+      });
     }}>
-      <ModalBody className="min-h-0 overflow-y-auto gap-3">
+      <ModalBody className="min-h-0 gap-3 overflow-y-auto [scrollbar-width:thin] [scrollbar-color:color-mix(in_srgb,currentColor_22%,transparent)_transparent]">
         <Input isRequired label={t('access-token-name')} maxLength={120} value={name} onValueChange={setName} />
         <fieldset className="flex flex-wrap gap-3">
           <legend className="mb-1 text-sm font-medium">{t('access-token-channels')}</legend>
           {channels.map(channel => <Checkbox key={channel} isSelected={selectedChannels.includes(channel)}
             onValueChange={checked => setChannels(toggle(selectedChannels, channel, checked))}>{t('access-token-' + channel)}</Checkbox>)}
         </fieldset>
-        <fieldset className="flex flex-wrap gap-3">
+        <fieldset className="space-y-2">
           <legend className="mb-1 text-sm font-medium">{t('access-token-actions')}</legend>
-          {actions.map(action => <Checkbox key={action} color={action === 'delete' ? 'danger' : 'primary'}
-            isSelected={selectedActions.includes(action)} onValueChange={checked => setActions(toggle(selectedActions, action, checked))}>
-            {t('access-token-action-' + action)}
-          </Checkbox>)}
+          <div className="flex flex-wrap gap-2">
+            {(['global', 'matrix', ...(legacyScopes ? ['legacy'] : [])] as const).map(choice =>
+              <Button key={choice} size="sm" variant="flat" color={mode === choice ? 'primary' : 'default'}
+                aria-pressed={mode === choice} onPress={() => {
+                  if (choice === 'global' || choice === 'matrix' || choice === 'legacy') setMode(choice);
+                }}>{t('access-token-mode-' + choice)}</Button>)}
+          </div>
+          {mode === 'matrix' ? <AccessTokenMatrix rules={rules} onChange={setRules} /> : <>
+            {mode === 'legacy' && <p className="text-xs text-default-600">{t('access-token-legacy-help')}</p>}
+            <div className="flex flex-wrap gap-3">
+              {noteActions.map(action => <Checkbox key={action} color={action === 'delete' ? 'danger' : 'primary'}
+                isSelected={selectedActions.includes(action)} onValueChange={checked => setActions(toggle(selectedActions, action, checked))}>
+                {t('access-token-action-' + action)}
+              </Checkbox>)}
+            </div>
+          </>}
+          {(mode === 'matrix' ? rules.some(rule => rule.actions.includes('delete')) : selectedActions.includes('delete'))
+            && <p className="text-xs text-danger">{t('access-token-delete-warning')}</p>}
         </fieldset>
-        {selectedActions.includes('delete') && <p className="text-xs text-danger">{t('access-token-delete-warning')}</p>}
-        {tagError && <p role="alert" className="text-xs text-warning-700">{t('access-token-tag-load-error')}</p>}
-        <TagScopePicker label={t('access-token-read-tags')} options={options} value={readTags} restricted={readRestricted} onRestricted={value => { setReadRestricted(value); if (!value) setRead(''); }} onChange={values => setRead(values.join(', '))} />
-        <TagScopePicker label={t('access-token-write-tags')} options={options} value={writeTags} restricted={writeRestricted} onRestricted={value => { setWriteRestricted(value); if (!value) setWrite(''); }} onChange={values => setWrite(values.join(', '))} />
+        <AccessTokenCapabilities enabled={enabled} onChange={setEnabled} />
         {!item && <Input type="password" autoComplete="new-password" label={t('access-token-custom-secret')} description={t('access-token-custom-help')} value={customSecret} onValueChange={setCustomSecret} isInvalid={invalidSecret} errorMessage={t('access-token-custom-invalid')} />}
         <Select label={t('access-token-expires')} selectedKeys={[expires]} disallowEmptySelection
           onSelectionChange={keys => { if (keys !== 'all') setExpires(String([...keys][0] ?? expires)); }}>

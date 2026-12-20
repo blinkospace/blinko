@@ -1,7 +1,7 @@
 import { TRPCError } from '@trpc/server';
 import type { Prisma } from '@prisma/client';
 import type { Context } from '../context';
-import { matchesTagScope, type TokenAction } from './accessTokens';
+import { matchesTagScope, tokenCan, tokenNoteScopes, type NoteAction, type TokenAction } from './accessTokens';
 
 export function noteHashtags(content: string): string[] {
   return content.replace(/\\\\/g, '').replace(/```[\s\S]*?```/g, '')
@@ -47,7 +47,7 @@ export function noteMatchesScope(note: ScopedNote, scopes: string[], paths: Map<
 export const forbidden = () => new TRPCError({ code: 'FORBIDDEN' });
 
 export function requireTokenAction(ctx: Context, action: TokenAction) {
-  if (ctx.managedAccess && !ctx.managedAccess.actions.includes(action)) throw forbidden();
+  if (ctx.managedAccess && !tokenCan(ctx.managedAccess, action)) throw forbidden();
 }
 
 export async function accountTagPaths(db: Db, accountId: number) {
@@ -77,10 +77,12 @@ export async function findScopedNoteIds(
   return ids;
 }
 
-export async function assertManagedWrite(db: Db, ctx: Context, ids: number[], newContent?: string | null) {
+export async function assertManagedNoteAction(db: Db, ctx: Context, action: NoteAction, ids: number[], newContent?: string | null) {
   const access = ctx.managedAccess;
   if (!access) return;
-  if (newContent != null && !matchesTagScope(noteHashtags(newContent), access.writeTags)) throw forbidden();
+  requireTokenAction(ctx, action);
+  const scopes = tokenNoteScopes(access, action);
+  if (newContent != null && !matchesTagScope(noteHashtags(newContent), scopes)) throw forbidden();
   if (!ids.length) return;
   const accountId = Number(ctx.id);
   const notes = await db.notes.findMany({
@@ -88,9 +90,9 @@ export async function assertManagedWrite(db: Db, ctx: Context, ids: number[], ne
     select: { id: true, content: true, tags: { select: { tagId: true } } },
   });
   if (notes.length !== new Set(ids).size) throw forbidden();
-  if (!access.writeTags.length) return;
+  if (!scopes.length) return;
   const paths = await accountTagPaths(db, accountId);
-  if (notes.some(note => !noteMatchesScope(note, access.writeTags, paths))) throw forbidden();
+  if (notes.some(note => !noteMatchesScope(note, scopes, paths))) throw forbidden();
 }
 
 export function scrubManagedNote<T extends object>(note: T): T {
@@ -112,7 +114,8 @@ export async function filterManagedNotes<T extends ScopedNote & { accountId?: nu
 ) {
   if (!ctx.managedAccess) return notes;
   const accountId = Number(ctx.id);
-  const scopes = ctx.managedAccess.readTags;
+  requireTokenAction(ctx, 'read');
+  const scopes = tokenNoteScopes(ctx.managedAccess, 'read');
   const accountPaths = paths ?? (scopes.length ? await accountTagPaths(db, accountId) : new Map<number, string>());
   return notes.filter(note => note.accountId === accountId && noteMatchesScope(note, scopes, accountPaths))
     .map(scrubManagedNote);

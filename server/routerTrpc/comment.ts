@@ -1,4 +1,5 @@
-import { assertManagedWrite } from '../lib/accessTokenNotes';
+import { assertManagedNoteAction } from '../lib/accessTokenNotes';
+import type { Context } from '../context';
 import { Prisma } from '@prisma/client';
 import { router, authProcedure, publicProcedure } from '../middleware';
 import { TRPCError } from '@trpc/server';
@@ -145,6 +146,13 @@ async function checkNoteAccess(noteId: number, ctx: any): Promise<boolean> {
   return !!internalShare;
 }
 
+async function assertManagedComment(db: Prisma.TransactionClient, ctx: Context, noteId: number) {
+  const access = ctx.managedAccess;
+  if (!access) return;
+  const legacy = access.tagRules == null && !access.actions.includes('comment');
+  await assertManagedNoteAction(db, ctx, legacy ? 'create' : 'read', [noteId]);
+}
+
 export const commentRouter = router({
   create: publicProcedure
     .meta({ openapi: { method: 'POST', path: '/v1/comment/create', summary: 'Create a comment', tags: ['Comment'] } })
@@ -157,7 +165,7 @@ export const commentRouter = router({
     .output(z.boolean())
     .mutation(async function ({ input, ctx }) {
       let { content, noteId, parentId, guestName } = input;
-      if (ctx.managedAccess) await assertManagedWrite(prisma, ctx, [noteId]);
+      if (ctx.managedAccess) await assertManagedComment(prisma, ctx, noteId);
 
       // Security fix: Check if user has access to the note
       const hasAccess = await checkNoteAccess(noteId, ctx);
@@ -226,7 +234,7 @@ export const commentRouter = router({
       });
       const comment = ctx.managedAccess
         ? await prisma.$transaction(async (tx) => {
-          await assertManagedWrite(tx, ctx, [noteId]);
+          await assertManagedComment(tx, ctx, noteId);
           return createComment(tx);
         }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable })
         : await createComment(prisma);

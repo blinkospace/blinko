@@ -48,6 +48,7 @@ model accessToken {
   enabled     Boolean   @default(true)
   channels    String[]  @default(["api", "mcp"])
   actions     String[]  @default(["read", "create", "update"])
+  tagRules    Json?
   readTags    String[]  @default([])
   writeTags   String[]  @default([])
   expiresAt   DateTime? @db.Timestamptz(6)

@@ -5,7 +5,7 @@ import { userCaller } from './_app';
 import { tagSchema } from '@shared/lib/prismaZodType';
 import { createTagPathRenamer } from '../lib/tagRename';
 import { tagPaths } from '../lib/accessTokenNotes';
-import { matchesTagScope } from '../lib/accessTokens';
+import { matchesTagScope, tokenNoteScopes } from '../lib/accessTokens';
 
 export const tagRouter = router({
   list: authProcedure
@@ -22,7 +22,7 @@ export const tagRouter = router({
         },
         distinct: ['id']
       });
-      const scopes = ctx.managedAccess?.readTags;
+      const scopes = ctx.managedAccess && tokenNoteScopes(ctx.managedAccess, 'read');
       if (!scopes?.length) return tags;
       const paths = tagPaths(tags);
       return tags.filter(tag => {

@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import type { RouterOutput } from '../../../../server/routerTrpc/_app';
 import { api } from '@/lib/trpc';
 import { MasterTokenCard } from './MasterTokenCard';
+import { readMatrix, capabilities } from './AccessTokenMatrix';
 import { AccessTokenDialogs } from './AccessTokenDialogs';
 
 export type TokenItem = RouterOutput['accessTokens']['list'][number];
@@ -58,7 +59,7 @@ export function AccessTokenSetting() {
   const filtered = items?.filter(item => {
     const enabled = item.enabled && !item.revokedAt;
     return (status === 'all' || (status === 'enabled' ? enabled : !enabled))
-      && [item.name, item.tokenPrefix, ...item.readTags, ...item.writeTags].some(value => value.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
+      && [item.name, item.tokenPrefix, ...item.readTags, ...item.writeTags, ...readMatrix(item.tagRules).map(rule => rule.tag)].some(value => value.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
   });
 
   return (
@@ -82,7 +83,9 @@ export function AccessTokenSetting() {
       {items?.length !== 0 && filtered?.length === 0 && <p className="text-default-600">{t('access-token-no-match')}</p>}
       {error && <div role="alert" className="text-danger">{error}</div>}
       {items?.length === 0 && <p className="text-default-600">{t('access-token-empty')}</p>}
-      {filtered?.map(item => (
+      {filtered?.map(item => {
+        const rules = readMatrix(item.tagRules);
+        return (
         <Card key={item.id} shadow="none" className="border border-default-200">
           <CardBody className="gap-3">
             <div className="flex flex-wrap justify-between gap-2">
@@ -99,12 +102,19 @@ export function AccessTokenSetting() {
             </div>
             <div className="flex flex-wrap gap-2">
               {item.channels.map(channel => <Chip size="sm" key={channel} color="primary" variant="flat">{t('access-token-' + channel)}</Chip>)}
-              {item.actions.map(action => <Chip size="sm" key={action} color={action === 'delete' ? 'danger' : 'default'} variant="flat">
-                {t('access-token-action-' + action)}
-              </Chip>)}
+              {item.actions.filter(action => !rules.length || capabilities.some(extra => extra === action)).map(action =>
+                <Chip size="sm" key={action} color={action === 'delete' ? 'danger' : 'default'} variant="flat">
+                  {t('access-token-' + (capabilities.some(extra => extra === action) ? 'badge-' : 'action-') + action)}
+                </Chip>)}
             </div>
-            {tagBadges(t('access-token-read-tags'), item.readTags)}
-            {tagBadges(t('access-token-write-tags'), item.writeTags)}
+            {rules.length ? <div className="flex flex-wrap gap-2">
+              {rules.map(rule => <Chip size="sm" key={rule.tag} variant="flat" color={rule.actions.includes('delete') ? 'warning' : 'default'}>
+                {rule.tag} ({rule.actions.length ? rule.actions.map(action => t('access-token-action-' + action)).join('\u00b7') : t('access-token-no-actions')})
+              </Chip>)}
+            </div> : <>
+              {tagBadges(t('access-token-read-tags'), item.readTags)}
+              {tagBadges(t('access-token-write-tags'), item.writeTags)}
+            </>}
             <dl className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-3">
               <div><dt className="text-default-600">{t('access-token-created')}</dt><dd>{format(item.createdAt)}</dd></div>
               <div><dt className="text-default-600">{t('access-token-last-used')}</dt><dd>{format(item.lastUsedAt)}</dd></div>
@@ -120,7 +130,7 @@ export function AccessTokenSetting() {
             </div>
           </CardBody>
         </Card>
-      ))}
+      ); })}
       {dialog && <AccessTokenDialogs dialog={dialog} busy={busy} error={error}
         onClose={() => { setDialog(undefined); setError(''); }} setDialog={next => { setDialog(next); setError(''); }} change={change} />}
     </section>

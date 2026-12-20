@@ -2,7 +2,7 @@ import { Prisma } from '@prisma/client';
 import { AiModelFactory } from '../aiServer/aiModelFactory';
 import type { Context } from '../context';
 import { prisma } from '../prisma';
-import { assertManagedWrite } from './accessTokenNotes';
+import { assertManagedNoteAction } from './accessTokenNotes';
 import { FileService } from './files';
 import { SendWebhook } from './helper';
 
@@ -13,7 +13,7 @@ export async function deleteNotes(ids: number[], ctx: Context) {
   }
 
   const notes = await prisma.$transaction(async tx => {
-    await assertManagedWrite(tx, ctx, ids);
+    await assertManagedNoteAction(tx, ctx, 'delete', ids);
     return deleteNoteRecords(ids, ctx, tx, true);
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 

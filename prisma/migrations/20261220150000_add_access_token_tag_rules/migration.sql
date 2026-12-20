@@ -1,0 +1,1 @@
+ALTER TABLE "accessToken" ADD COLUMN IF NOT EXISTS "tagRules" JSONB;

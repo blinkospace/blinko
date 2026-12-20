@@ -20,9 +20,10 @@ import { AiModelFactory } from '@server/aiServer/aiModelFactory';
 import { authProcedure, demoAuthMiddleware, publicProcedure, router } from '@server/middleware';
 
 import {
-  accountTagPaths, assertManagedWrite, filterManagedNotes, findScopedNoteIds, forbidden, noteHashtags,
+  accountTagPaths, assertManagedNoteAction, filterManagedNotes, findScopedNoteIds, forbidden, noteHashtags,
   requireTokenAction,
 } from '../lib/accessTokenNotes';
+import { tokenNoteScopes, type NoteAction } from '../lib/accessTokens';
 import { deleteNotes } from '../lib/noteDeletion';
 import { addNoteTags, syncNoteTagsAndReferences } from '../lib/noteTags';
 
@@ -111,6 +112,7 @@ export const noteRouter = router({
     )
     .mutation(async function ({ input, ctx }) {
       const { tagId, type, isArchived, isRecycle, searchText, page, size, orderBy, withFile, withoutTag, withLink, isUseAiQuery, startDate, endDate, isShare, hasTodo } = input;
+      if (isUseAiQuery && ctx.managedAccess?.tagRules != null) requireTokenAction(ctx, 'ai');
       if (isUseAiQuery && searchText?.trim() != '') {
         const cleanedQuery = searchText?.replace(/@/g, '').trim();
         if (cleanedQuery && cleanedQuery.length > 0) {
@@ -260,7 +262,7 @@ export const noteRouter = router({
 
       const offset = (page - 1) * size;
       if (ctx.managedAccess) {
-        const scopes = ctx.managedAccess.readTags;
+        const scopes = tokenNoteScopes(ctx.managedAccess, 'read');
         if (!scopes.length) return filterManagedNotes(prisma, ctx, await fetchNotes({ skip: offset, take: size }));
         const paths = await accountTagPaths(prisma, Number(ctx.id));
         const ids = await findScopedNoteIds(prisma, where, sort, scopes, paths, offset, size);
@@ -899,20 +901,25 @@ export const noteRouter = router({
     .mutation(async function ({ input, ctx }) {
       let { id, isArchived, isRecycle, type, attachments, content, isTop, isShare, references } = input;
 
+      const editsNote = content !== null || type !== -1 || isArchived !== null || isTop !== null
+        || isShare !== null || attachments.length > 0 || references !== undefined
+        || input.createdAt || input.updatedAt || input.metadata !== undefined;
+      const noteAction: NoteAction = id ? (isRecycle === true && !editsNote ? 'delete' : 'update') : 'create';
+      const checkManagedUpsert = async (db: Prisma.TransactionClient) => {
+        const ids = id ? [id] : [];
+        await assertManagedNoteAction(db, ctx, noteAction, ids, id ? content : (content ?? ''));
+        if (isRecycle === true && noteAction !== 'delete') await assertManagedNoteAction(db, ctx, 'delete', ids);
+        if (isShare === true) await assertManagedNoteAction(db, ctx, 'read', ids, id ? content : (content ?? ''));
+      };
       if (ctx.managedAccess) {
         if (id !== undefined && (!Number.isSafeInteger(id) || id <= 0)) throw forbidden();
         if (isRecycle === true) {
           if (!id) throw forbidden();
           requireTokenAction(ctx, 'delete');
-          const editsNote = content !== null || type !== -1 || isArchived !== null || isTop !== null
-            || isShare !== null || attachments.length > 0 || references !== undefined
-            || input.createdAt || input.updatedAt || input.metadata !== undefined;
-          if (editsNote) requireTokenAction(ctx, 'update');
-        } else {
-          requireTokenAction(ctx, id ? 'update' : 'create');
         }
-        // Sharing and references can expose notes to identities outside the token's scope.
-        if (isShare === true || references !== undefined) throw forbidden();
+        requireTokenAction(ctx, noteAction);
+        if (isShare === true) requireTokenAction(ctx, 'share');
+        if (references !== undefined) throw forbidden();
       }
 
       if (isRecycle === true && !isScopeGranted(ctx.permissions, 'notes.trashMany')) {
@@ -963,7 +970,7 @@ export const noteRouter = router({
           return matches?.[1] || '';
         }) || [];
       if (ctx.managedAccess && (attachments.length || markdownImages.length)) {
-        await assertManagedWrite(prisma, ctx, id ? [id] : [], id ? content : (content ?? ''));
+        await checkManagedUpsert(prisma);
       }
       // Validate every registered attachment before notes, history, tags or
       // references can change. Markdown images follow the same owner boundary.
@@ -1006,7 +1013,7 @@ export const noteRouter = router({
 
       if (id) {
         const note = await prisma.$transaction(async (tx) => {
-          await assertManagedWrite(tx, ctx, [id], content);
+          await checkManagedUpsert(tx);
           const existingNote = await tx.notes.findUnique({
             where: { id },
             select: {
@@ -1077,7 +1084,7 @@ export const noteRouter = router({
       } else {
         try {
           const note = await prisma.$transaction(async (tx) => {
-            await assertManagedWrite(tx, ctx, [], content ?? '');
+            await checkManagedUpsert(tx);
             const created = await tx.notes.create({
               data: {
                 content: content ?? '',
@@ -1205,39 +1212,45 @@ export const noteRouter = router({
         return result;
       };
 
-      const note = await prisma.notes.findFirst({
-        where: {
-          id,
-          accountId: Number(ctx.id),
-        },
-      });
-
-      if (!note) {
-        throw new Error('Note not found');
-      }
-
-      if (isCancel) {
-        return await prisma.notes.update({
-          where: { id },
-          data: {
-            isShare: false,
-            sharePassword: '',
-            shareExpiryDate: null,
-            shareEncryptedUrl: null,
+      const share = async (db: Prisma.TransactionClient) => {
+        await assertManagedNoteAction(db, ctx, 'read', [id]);
+        const note = await db.notes.findFirst({
+          where: {
+            id,
+            accountId: Number(ctx.id),
           },
         });
-      } else {
-        const shareId = note.shareEncryptedUrl || generateShareId();
-        return await prisma.notes.update({
-          where: { id },
-          data: {
-            isShare: true,
-            shareEncryptedUrl: shareId,
-            sharePassword: password,
-            shareExpiryDate: expireAt,
-          },
-        });
-      }
+
+        if (!note) {
+          throw new Error('Note not found');
+        }
+
+        if (isCancel) {
+          return await db.notes.update({
+            where: { id },
+            data: {
+              isShare: false,
+              sharePassword: '',
+              shareExpiryDate: null,
+              shareEncryptedUrl: null,
+            },
+          });
+        } else {
+          const shareId = note.shareEncryptedUrl || generateShareId();
+          return await db.notes.update({
+            where: { id },
+            data: {
+              isShare: true,
+              shareEncryptedUrl: shareId,
+              sharePassword: password,
+              shareExpiryDate: expireAt,
+            },
+          });
+        }
+      };
+      if (!ctx.managedAccess) return share(prisma);
+      const note = await prisma.$transaction(share, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+      return { ...note, sharePassword: '' };
     }),
   updateMany: authProcedure
     .meta({ openapi: { method: 'POST', path: '/v1/note/batch-update', summary: 'Batch update note', protect: true, tags: ['Note'] } })
@@ -1267,7 +1280,7 @@ export const noteRouter = router({
       const { ids } = input;
       if (ctx.managedAccess) {
         const result = await prisma.$transaction(async (tx) => {
-          await assertManagedWrite(tx, ctx, ids);
+          await assertManagedNoteAction(tx, ctx, 'delete', ids);
           return tx.notes.updateMany({ where: { id: { in: ids }, accountId: Number(ctx.id) }, data: { isRecycle: true } });
         }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
         SendWebhook({ ids }, 'delete', ctx);
