@@ -6,6 +6,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 import { getTokenFromRequest } from '@server/lib/helper';
 import { isMcpToolAllowed } from '@server/lib/permissions';
+import { authenticateAccessToken, managedCredential, managedToolAllowed, recordAccessTokenUse } from '../lib/accessTokens';
 import { searchBlinkoTool } from '@server/aiServer/tools/searchBlinko';
 import { upsertBlinkoTool } from '@server/aiServer/tools/createBlinko';
 import { updateBlinkoTool } from '@server/aiServer/tools/updateBlinko';
@@ -27,14 +28,45 @@ router.use((_req, res, next) => {
   next();
 });
 
-type AuthContext = NonNullable<Awaited<ReturnType<typeof getTokenFromRequest>>>;
+type LegacyAuth = NonNullable<Awaited<ReturnType<typeof getTokenFromRequest>>>;
+type ManagedAuth = NonNullable<Awaited<ReturnType<typeof authenticateAccessToken>>> & { token: string };
+type AuthContext = LegacyAuth | ManagedAuth;
+const isManaged = (auth: AuthContext): auth is ManagedAuth => 'managedAccess' in auth;
+const toolAllowed = (auth: AuthContext, name: string) => isManaged(auth)
+  ? managedToolAllowed(auth.managedAccess, name)
+  : isMcpToolAllowed(name, auth.permissions);
+const managedRequests = new WeakMap<express.Request, ManagedAuth>();
+
+router.use(['/mcp', '/sse', '/messages'], async (req, res, next) => {
+  const token = managedCredential(req);
+  if (!token) return next();
+  try {
+    const identity = await authenticateAccessToken(token);
+    if (!identity) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+    if (!identity.managedAccess.channels.includes('mcp')) {
+      res.status(403).json({ error: 'Forbidden' });
+      return;
+    }
+    managedRequests.set(req, { ...identity, token });
+    await recordAccessTokenUse(identity.managedAccess, identity.previousUse);
+    next();
+  } catch (error) {
+    next(error);
+  }
+});
+
 interface StreamableSession {
   authContext: AuthContext;
+  refreshTools?: (auth: AuthContext) => void;
   transport: StreamableHTTPServerTransport;
 }
 
 interface SseSession {
   authContext: AuthContext;
+  refreshTools?: (auth: AuthContext) => void;
   transport: SSEServerTransport;
 }
 
@@ -68,7 +100,7 @@ function getSseSessionId(req: express.Request): string | undefined {
 
 async function authenticateRequest(req: express.Request, res: express.Response): Promise<AuthContext | null> {
   try {
-    const authContext = await getTokenFromRequest(req, { allowScoped: true });
+    const authContext = managedRequests.get(req) ?? await getTokenFromRequest(req, { allowScoped: true });
     if (!authContext?.sub || ('requiresTwoFactor' in authContext && authContext.requiresTwoFactor)) {
       res.status(401).json({ error: 'Unauthorized' });
       return null;
@@ -83,6 +115,11 @@ async function authenticateRequest(req: express.Request, res: express.Response):
 }
 
 function isSameSessionUser(currentAuth: AuthContext, sessionAuth: AuthContext): boolean {
+  if (isManaged(currentAuth) || isManaged(sessionAuth)) {
+    return isManaged(currentAuth) && isManaged(sessionAuth)
+      && currentAuth.managedAccess.id === sessionAuth.managedAccess.id
+      && currentAuth.id === sessionAuth.id;
+  }
   const currentScopes = JSON.stringify(currentAuth.permissions);
   const sessionScopes = JSON.stringify(sessionAuth.permissions);
   return currentAuth.id === sessionAuth.id
@@ -151,7 +188,7 @@ function createBlinkoMcpServer(authContext: AuthContext, getAuthContext: () => A
   const createToolWithContext = (toolName: string, tool: any) => {
     const { token: _internalToken, ...mcpSchema } = tool.inputSchema.shape;
 
-    server.registerTool(
+    return server.registerTool(
       toolName,
       {
         description: tool.description || '',
@@ -162,7 +199,7 @@ function createBlinkoMcpServer(authContext: AuthContext, getAuthContext: () => A
           const authContext = getAuthContext();
           // Checked again on every call: a restricted token must not be able to invoke a tool by
           // name even when that tool is hidden from `tools/list`.
-          if (!isMcpToolAllowed(toolName, authContext.permissions)) {
+          if (!toolAllowed(authContext, toolName)) {
             throw new Error('This token does not have permission to call this tool');
           }
 
@@ -179,6 +216,7 @@ function createBlinkoMcpServer(authContext: AuthContext, getAuthContext: () => A
                 text: typeof result === 'string' ? result : JSON.stringify(result, null, 2),
               },
             ],
+            ...(isManaged(authContext) && (typeof result === 'string' || result?.success === false) && { isError: true }),
             ...(result && typeof result === 'object' && !Array.isArray(result) && { structuredContent: result }),
           };
         } catch (error) {
@@ -193,6 +231,7 @@ function createBlinkoMcpServer(authContext: AuthContext, getAuthContext: () => A
               },
             ],
             structuredContent: { success: false, error: errorMessage },
+            ...(isManaged(getAuthContext()) && { isError: true }),
           };
         }
       },
@@ -204,6 +243,7 @@ function createBlinkoMcpServer(authContext: AuthContext, getAuthContext: () => A
   const tools: Array<[string, any]> = [
     ['searchBlinko', searchBlinkoTool],
     ['upsertBlinko', upsertBlinkoTool],
+    ...(isManaged(authContext) ? [['createBlinko', upsertBlinkoTool] as [string, any]] : []),
     ['updateBlinko', updateBlinkoTool],
     ['deleteBlinko', deleteBlinkoTool],
     ['createComment', createCommentTool],
@@ -214,13 +254,33 @@ function createBlinkoMcpServer(authContext: AuthContext, getAuthContext: () => A
     ['listScheduledTasks', listScheduledTasksTool],
   ];
 
-  for (const [toolName, tool] of tools) {
-    if (isMcpToolAllowed(toolName, authContext.permissions)) {
-      createToolWithContext(toolName, tool);
+  const registered = new Map<string, ReturnType<typeof createToolWithContext>>();
+  const refreshTools = (auth: AuthContext) => {
+    for (const [name, tool] of tools) {
+      const current = registered.get(name);
+      if (toolAllowed(auth, name)) {
+        if (current) {
+          if (!current.enabled) current.enable();
+        } else {
+          registered.set(name, createToolWithContext(name, tool));
+        }
+      } else if (current?.enabled) {
+        current.disable();
+      }
     }
+  };
+  if (isManaged(authContext)) {
+    for (const [name, tool] of tools) {
+      if (['searchBlinko', 'createBlinko', 'upsertBlinko', 'createComment', 'updateBlinko', 'deleteBlinko'].includes(name)) {
+        const registeredTool = createToolWithContext(name, tool);
+        if (!toolAllowed(authContext, name)) registeredTool.disable();
+        registered.set(name, registeredTool);
+      }
+    }
+  } else {
+    refreshTools(authContext);
   }
-
-  return server;
+  return { server, refreshTools };
 }
 
 async function createStreamableTransport(authContext: AuthContext): Promise<StreamableHTTPServerTransport> {
@@ -229,7 +289,7 @@ async function createStreamableTransport(authContext: AuthContext): Promise<Stre
     authContext,
     transport: undefined as unknown as StreamableHTTPServerTransport,
   };
-  const server = createBlinkoMcpServer(authContext, () => session.authContext);
+  const { server, refreshTools } = createBlinkoMcpServer(authContext, () => session.authContext);
 
   transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: () => randomUUID(),
@@ -240,6 +300,7 @@ async function createStreamableTransport(authContext: AuthContext): Promise<Stre
     },
   });
   session.transport = transport;
+  session.refreshTools = refreshTools;
 
   transport.onclose = () => {
     if (transport.sessionId) {
@@ -259,11 +320,11 @@ async function createSseTransport(
   res: express.Response,
 ): Promise<SSEServerTransport> {
   let session!: SseSession;
-  const server = createBlinkoMcpServer(authContext, () => session.authContext);
+  const { server, refreshTools } = createBlinkoMcpServer(authContext, () => session.authContext);
   const transport = new SSEServerTransport('/messages', res);
   const sessionId = transport.sessionId;
 
-  session = { authContext, transport };
+  session = { authContext, transport, refreshTools };
   sseSessions.set(sessionId, session);
   console.log(`[MCP SSE] Session initialized: ${sessionId}`);
 
@@ -303,6 +364,7 @@ router.all('/mcp', async (req, res) => {
         return;
       }
       existingSession.authContext = authContext;
+      if (isManaged(authContext)) existingSession.refreshTools?.(authContext);
 
       await existingSession.transport.handleRequest(req, res, req.body);
       return;
@@ -382,6 +444,7 @@ router.post('/messages', async (req, res) => {
       return;
     }
     existingSession.authContext = authContext;
+    if (isManaged(authContext)) existingSession.refreshTools?.(authContext);
 
     await existingSession.transport.handlePostMessage(req, res, req.body);
   } catch (error) {

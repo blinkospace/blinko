@@ -2,6 +2,7 @@ import { NoteType } from '@shared/lib/types';
 import { createTool } from '@mastra/core/tools';
 import { z } from 'zod/v3';
 import { createToolCaller } from './toolCaller';
+import { isManagedToken } from '../../lib/accessTokens';
 
 export const updateBlinkoTool = createTool({
   id: 'update-blinko-tool',
@@ -44,7 +45,8 @@ export const updateBlinkoTool = createTool({
       return await caller.notes.upsert({
         content: context.content,
         type: noteType,
-        id: context.id
+        id: context.id,
+        ...(context.token && isManagedToken(context.token) && { isRecycle: context.isRecycle }),
       })
     } catch (error) {
       console.log(error)

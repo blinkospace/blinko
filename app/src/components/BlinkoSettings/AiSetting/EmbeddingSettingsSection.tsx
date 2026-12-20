@@ -103,13 +103,13 @@ export const EmbeddingSettingsSection = observer(function EmbeddingSettingsSecti
 
 
   return (
-    <CollapsibleCard icon="mingcute:vector-line" title="Embedding Management">
+    <CollapsibleCard icon="mingcute:vector-line" title={t('ai-embedding-management')}>
       <div className="space-y-4">
         <Item
           type={isPc ? 'row' : 'col'}
           leftContent={
             <ItemWithTooltip
-              content={<>Top K</>}
+              content={<>{t('ai-embedding-top-k')}</>}
               toolTipContent={
                 <div className="md:w-[300px] flex flex-col gap-2">
                   <div>{t('top-k-description')}</div>
@@ -137,7 +137,7 @@ export const EmbeddingSettingsSection = observer(function EmbeddingSettingsSecti
                 size="md"
                 step={1}
                 color="foreground"
-                label={'value'}
+                label={t('ai-embedding-value')}
                 showSteps={false}
                 maxValue={50}
                 minValue={1}
@@ -152,7 +152,7 @@ export const EmbeddingSettingsSection = observer(function EmbeddingSettingsSecti
           type={isPc ? 'row' : 'col'}
           leftContent={
             <ItemWithTooltip
-              content={<>Score</>}
+              content={<>{t('ai-embedding-score')}</>}
               toolTipContent={
                 <div className="md:w-[300px] flex flex-col gap-2">
                   <div>{t('embedding-score-description')}</div>
@@ -180,7 +180,7 @@ export const EmbeddingSettingsSection = observer(function EmbeddingSettingsSecti
                 size="md"
                 step={0.01}
                 color="foreground"
-                label={'value'}
+                label={t('ai-embedding-value')}
                 showSteps={false}
                 maxValue={1.0}
                 minValue={0.2}

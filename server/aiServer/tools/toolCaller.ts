@@ -1,5 +1,6 @@
 import { userCaller } from '@server/routerTrpc/_app';
 import { verifyToken } from '@server/lib/helper';
+import { authenticateAccessToken, isManagedToken } from '../../lib/accessTokens';
 
 type RuntimeContextLike = { get: (key: string) => unknown } | undefined;
 
@@ -21,7 +22,12 @@ export const createToolCaller = async ({
 }) => {
   const accountId = runtimeContext?.get('accountId');
   if (token !== undefined) {
-    const user = await verifyToken(token, { allowScoped: true });
+    const user = isManagedToken(token)
+      ? await authenticateAccessToken(token)
+      : await verifyToken(token, { allowScoped: true });
+    if (user?.managedAccess && !user.managedAccess.channels.includes('mcp')) {
+      throw new Error('Forbidden');
+    }
     if (!user?.sub || !user.name || user.requiresTwoFactor) throw new Error('Unauthorized');
     if (accountId && String(accountId) !== String(user.sub)) throw new Error('Unauthorized');
     return userCaller({ ...user, id: String(user.sub) });

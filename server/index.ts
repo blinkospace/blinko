@@ -33,6 +33,7 @@ import pluginRouter from './routerExpress/file/plugin';
 import rssRouter from './routerExpress/rss';
 import openaiRouter from './routerExpress/openai';
 import mcpRouter from './routerExpress/mcp';
+import { managedApiGate } from './routerExpress/accessTokenGate';
 
 // Vite integration
 import ViteExpress from 'vite-express';
@@ -129,6 +130,8 @@ const errorHandler = (err: any, req: express.Request, res: express.Response, nex
  * Setup all API routes for the application
  */
 async function setupApiRoutes(app: express.Application) {
+  app.use('/api', managedApiGate);
+
   // Authentication routes
   app.use('/api/auth', authRoutes);
 

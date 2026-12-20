@@ -14,6 +14,7 @@ for (const suite of [
   "pending-two-factor",
   "authorization",
   "token-scopes",
+  "access-tokens",
   "http-auth",
   "http-files",
   "public-http",

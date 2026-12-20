@@ -66,7 +66,7 @@ export const demoAuthMiddleware = t.middleware(async ({ ctx, next }) => {
 export const superAdminAuthMiddleware = t.middleware(async ({ ctx, next }) => {
   // A restricted token must never reach an admin-only procedure, even when the account behind it
   // is a super admin: its `role` claim is inherited from the account and is not a grant.
-  if (ctx.permissions !== undefined) {
+  if (ctx.permissions !== undefined || ctx.managedAccess) {
     throw new TRPCError({
       code: "FORBIDDEN",
       message: 'This token does not have permission to access this endpoint'

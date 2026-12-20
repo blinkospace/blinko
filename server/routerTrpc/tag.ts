@@ -4,6 +4,8 @@ import { prisma } from '@server/prisma';
 import { userCaller } from './_app';
 import { tagSchema } from '@shared/lib/prismaZodType';
 import { createTagPathRenamer } from '../lib/tagRename';
+import { tagPaths } from '../lib/accessTokenNotes';
+import { matchesTagScope } from '../lib/accessTokens';
 
 export const tagRouter = router({
   list: authProcedure
@@ -20,7 +22,13 @@ export const tagRouter = router({
         },
         distinct: ['id']
       });
-      return tags;
+      const scopes = ctx.managedAccess?.readTags;
+      if (!scopes?.length) return tags;
+      const paths = tagPaths(tags);
+      return tags.filter(tag => {
+        const path = paths.get(tag.id);
+        return path !== undefined && matchesTagScope([path], scopes);
+      });
     }),
 
   fullTagNameById: authProcedure

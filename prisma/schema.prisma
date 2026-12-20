@@ -36,6 +36,28 @@ model accounts {
   conversations conversation[]
   sharedNotes   noteInternalShare[]
   aiScheduledTasks aiScheduledTask[]
+  accessTokens      accessToken[]
+}
+
+model accessToken {
+  id          Int       @id @default(autoincrement())
+  userId      Int
+  name        String
+  tokenPrefix String
+  tokenHash   String    @unique
+  enabled     Boolean   @default(true)
+  channels    String[]  @default(["api", "mcp"])
+  actions     String[]  @default(["read", "create", "update"])
+  readTags    String[]  @default([])
+  writeTags   String[]  @default([])
+  expiresAt   DateTime? @db.Timestamptz(6)
+  lastUsedAt  DateTime? @db.Timestamptz(6)
+  revokedAt   DateTime? @db.Timestamptz(6)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime  @updatedAt @db.Timestamptz(6)
+  user        accounts  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 model attachments {
