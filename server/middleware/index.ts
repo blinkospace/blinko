@@ -12,6 +12,7 @@ import { initTRPC, TRPCError } from '@trpc/server';
 import type { Context } from '../context';
 import superjson from 'superjson'
 import { OpenApiMeta } from 'trpc-to-openapi';
+import { isScopeGranted } from '../lib/permissions';
 
 export const t = initTRPC.context<Context>().meta<OpenApiMeta>().create({
   transformer: superjson,
@@ -21,7 +22,13 @@ export const t = initTRPC.context<Context>().meta<OpenApiMeta>().create({
 });
 
 export const router = t.router;
-export const publicProcedure = t.procedure;
+// Some public resolvers also act on an optional signed-in identity.
+export const publicProcedure = t.procedure.use(({ ctx, path, next }) => {
+  if (path !== 'config.list' && !isScopeGranted(ctx.permissions, path)) {
+    throw new TRPCError({ code: 'FORBIDDEN' });
+  }
+  return next();
+});
 export const authProcedure = t.procedure.use(async ({ ctx, next, path }) => {
   //@ts-ignore
   if (!ctx?.name || ctx?.requiresTwoFactor) {
@@ -30,14 +37,11 @@ export const authProcedure = t.procedure.use(async ({ ctx, next, path }) => {
       message: 'Unauthorized'
     })
   }
-  if (ctx.permissions && Array.isArray(ctx.permissions)) {
-    const hasPermission = ctx.permissions.some(perm => path?.includes(perm));
-    if (!hasPermission) {
-      throw new TRPCError({
-        code: "FORBIDDEN",
-        message: 'This token does not have permission to access this endpoint'
-      });
-    }
+  if (!isScopeGranted(ctx.permissions, path)) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: 'This token does not have permission to access this endpoint'
+    });
   }
 
   return next({
@@ -60,6 +64,14 @@ export const demoAuthMiddleware = t.middleware(async ({ ctx, next }) => {
 });
 
 export const superAdminAuthMiddleware = t.middleware(async ({ ctx, next }) => {
+  // A restricted token must never reach an admin-only procedure, even when the account behind it
+  // is a super admin: its `role` claim is inherited from the account and is not a grant.
+  if (ctx.permissions !== undefined) {
+    throw new TRPCError({
+      code: "FORBIDDEN",
+      message: 'This token does not have permission to access this endpoint'
+    })
+  }
   if (ctx.role !== 'superadmin') {
     throw new TRPCError({
       code: "FORBIDDEN",

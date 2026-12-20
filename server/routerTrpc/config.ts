@@ -6,38 +6,27 @@ import { configSchema } from '@shared/lib/prismaZodType';
 import { Context } from '../context';
 import { reinitializeOAuthStrategies } from '../routerExpress/auth/config';
 
+const loginConfigKeys = [
+  'isCloseBackgroundAnimation', 'isAllowRegister', 'language', 'theme', 'themeColor',
+  'themeForegroundColor', 'fontStyle', 'maxHomePageWidth', 'customBackgroundUrl',
+  'hidePcEditor', 'signinFooterEnabled', 'signinFooterText', 'customTitle',
+];
+
 export const getGlobalConfig = async ({ ctx, useAdmin = false }: { ctx?: Context, useAdmin?: boolean }) => {
   const userId = Number(ctx?.id ?? 0);
-  const configs = await prisma.config.findMany();
-  const isSuperAdmin = useAdmin ? true : ctx?.role === 'superadmin';
-
+  const scoped = ctx?.permissions !== undefined;
+  const isSuperAdmin = !scoped && (useAdmin || ctx?.role === 'superadmin');
+  const publicOnly = scoped || (!userId && !isSuperAdmin);
+  const configs = await prisma.config.findMany({
+    where: publicOnly ? { key: { in: loginConfigKeys } } : undefined,
+  });
   const globalConfig = configs.reduce((acc, item) => {
     const config = item.config as { type: string, value: any };
-    //If not login return the frist config
-    if (
-      item.key == 'isCloseBackgroundAnimation'
-      || item.key == 'isAllowRegister'
-      || item.key == 'language'
-      || item.key == 'theme'
-      || item.key == 'themeColor'
-      || item.key == 'themeForegroundColor'
-      || item.key == 'fontStyle'
-      || item.key == 'maxHomePageWidth'
-      || item.key == 'customBackgroundUrl'
-      || item.key == 'hidePcEditor'
-      || item.key == 'signinFooterEnabled'
-      || item.key == 'signinFooterText'
-      || item.key == 'customTitle'
-    ) {
-      //if user not login, then use frist find config
-      if (!userId) {
-        acc[item.key] = config.value;
-        return acc;
-      }
-    }
-    if (!isSuperAdmin && !item.userId) {
+    if (publicOnly || (!userId && loginConfigKeys.includes(item.key))) {
+      acc[item.key] = config.value;
       return acc;
     }
+    if (!isSuperAdmin && item.userId !== userId) return acc;
     const isUserPreferConfig = ZUserPerferConfigKey.safeParse(item.key).success;
     if ((isUserPreferConfig && item.userId === userId) || (!isUserPreferConfig)) {
       acc[item.key] = config.value;
@@ -129,7 +118,7 @@ export const configRouter = router({
           updateResult = await prisma.config.create({ data: { userId, key, config: { type: typeof value, value } } });
         }
       } else {
-        if (ctx.role !== 'superadmin') {
+        if (ctx.role !== 'superadmin' || ctx.permissions !== undefined) {
           throw new Error('You are not allowed to update global config')
         }
         const matchedConfigs = await prisma.config.findMany({ where: { key } });

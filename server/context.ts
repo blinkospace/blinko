@@ -31,7 +31,7 @@ export async function createContext(req: Request, res: Response) {
   const userAgent = ua ? Bowser.parse(ua) : null;
   
   try {
-    const token = await getTokenFromRequest(req as any) as User;
+    const token = await getTokenFromRequest(req as any, { allowScoped: true }) as User;
     if (token?.sub) {
       return { ...token, id: token.sub, ip: req?.ip || '0.0.0.0', userAgent } as User;
     }
