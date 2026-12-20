@@ -20,6 +20,7 @@ import { ScrollableTabs, TabItem } from '@/components/Common/ScrollableTabs';
 import { useState, useEffect } from 'react';
 import { BlinkoStore } from '@/store/blinkoStore';
 import { PluginSetting } from '@/components/BlinkoSettings/PluginSetting';
+import { AccessTokenSetting } from '@/components/BlinkoSettings/AccessTokenSetting';
 import { ImportAIDialog } from '@/components/BlinkoSettings/ImportAIDialog';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
 import { Icon } from '@/components/Common/Iconify/icons';
@@ -140,6 +141,14 @@ export const allSettings: SettingItem[] = [
     keywords: ['plugin', 'plugins', '插件', '插件设置'],
   },
   {
+    key: 'access-tokens',
+    title: 'access-token-title',
+    icon: 'tabler:key',
+    component: <AccessTokenSetting />,
+    requireAdmin: true,
+    keywords: ['access tokens', 'API', 'MCP'],
+  },
+  {
     key: 'about',
     title: ('about'),
     icon: 'tabler:info-circle',
@@ -153,6 +162,11 @@ const Page = observer(() => {
   const blinkoStore = RootStore.Get(BlinkoStore);
   const { t } = useTranslation();
   const [selected, setSelected] = useState<string>('basic');
+  useEffect(() => {
+    const open = () => setSelected('access-tokens');
+    window.addEventListener('blinko:token-settings', open);
+    return () => window.removeEventListener('blinko:token-settings', open);
+  }, []);
   const isMobile = useMediaQuery('(max-width: 768px)');
 
   const getVisibleSettings = () => {
@@ -166,6 +180,7 @@ const Page = observer(() => {
     if (blinkoStore.searchText) {
       const lowerSearchText = blinkoStore.searchText.toLowerCase();
       const filteredSettings = settings.filter((setting) =>
+        t(setting.title).toLowerCase().includes(lowerSearchText) ||
         setting.title.toLowerCase().includes(lowerSearchText) ||
         setting.keywords?.some((keyword) => keyword.toLowerCase().includes(lowerSearchText))
       );

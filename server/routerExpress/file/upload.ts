@@ -1,5 +1,6 @@
 import express from 'express';
 import { FileService } from '../../lib/files';
+import { getApiAccessIdentity } from '../accessTokenGate';
 import { getTokenFromRequest } from '../../lib/helper';
 import { Readable, PassThrough } from 'stream';
 import busboy from 'busboy';
@@ -70,7 +71,7 @@ router.post('/', async (req, res) => {
     req.setTimeout(0); // 0 = no timeout
     res.setTimeout(0); // 0 = no timeout
 
-    const token = await getTokenFromRequest(req);
+    const token = getApiAccessIdentity(req) ?? await getTokenFromRequest(req);
     if (!token) {
       return res.status(401).json({ error: "Unauthorized" });
     }

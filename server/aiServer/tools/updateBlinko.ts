@@ -1,8 +1,8 @@
-import { userCaller } from '@server/routerTrpc/_app';
 import { NoteType } from '@shared/lib/types';
 import { createTool } from '@mastra/core/tools';
 import { z } from 'zod/v3';
-import { verifyToken } from '@server/lib/helper';
+import { createToolCaller } from './toolCaller';
+import { isManagedToken } from '../../lib/accessTokens';
 
 export const updateBlinkoTool = createTool({
   id: 'update-blinko-tool',
@@ -19,7 +19,6 @@ export const updateBlinkoTool = createTool({
     token: z.string().optional().describe("internal use, do not pass!")
   }),
   execute: async ({ context, runtimeContext }) => {
-    const accountId = runtimeContext?.get('accountId') || (await verifyToken(context.token))?.sub;
     let noteType: NoteType;
     const typeStr = (context.type || 'blinko').toLowerCase();
 
@@ -39,18 +38,15 @@ export const updateBlinkoTool = createTool({
         break;
     }
     try {
-      const caller = userCaller({
-        id: String(accountId),
-        exp: 0,
-        iat: 0,
-        name: 'admin',
-        sub: String(accountId),
-        role: 'superadmin'
-      })
+      const caller = await createToolCaller({
+        token: context.token,
+        runtimeContext,
+      });
       return await caller.notes.upsert({
         content: context.content,
         type: noteType,
-        id: context.id
+        id: context.id,
+        ...(context.token && isManagedToken(context.token) && { isRecycle: context.isRecycle }),
       })
     } catch (error) {
       console.log(error)

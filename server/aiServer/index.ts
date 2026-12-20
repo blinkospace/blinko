@@ -1,3 +1,5 @@
+import { tokenCan, tokenNoteScopes } from '../lib/accessTokens';
+import { filterManagedNotes } from '../lib/accessTokenNotes';
 import { AIMessage, HumanMessage } from '@langchain/core/messages';
 import { prisma } from '../prisma';
 import { AiModelFactory } from './aiModelFactory';
@@ -229,7 +231,7 @@ export class AiService {
 
   static async enhanceQuery({ query, ctx }: { query: string; ctx: Context }) {
     try {
-      const { notes } = await AiModelFactory.queryVector(query, Number(ctx.id));
+      const { notes } = await AiModelFactory.queryVector(query, Number(ctx.id), undefined, ctx.managedAccess && tokenNoteScopes(ctx.managedAccess, 'read'));
       return notes;
     } catch (error) {
       console.error('Error in enhanceQuery:', error);
@@ -268,10 +270,13 @@ export class AiService {
 
       let ragNote: any[] = [];
       let ragNoteString = '';
-      if (withRAG) {
-        let { notes, aiContext } = await AiModelFactory.queryVector(question, Number(ctx.id));
-        ragNote = notes;
-        ragNoteString = `This is the note content ${ragNote.map((i) => i.content).join('\n')} ${aiContext}`;
+      if (withRAG && (!ctx.managedAccess || tokenCan(ctx.managedAccess, 'read'))) {
+        const { notes, aiContext } = await AiModelFactory.queryVector(question, Number(ctx.id), undefined,
+          ctx.managedAccess && tokenNoteScopes(ctx.managedAccess, 'read'));
+        ragNote = await filterManagedNotes(prisma, ctx, notes);
+        ragNoteString = ctx.managedAccess
+          ? 'This is the note content: ' + ragNote.map(note => note.content).join('\n')
+          : 'This is the note content ' + ragNote.map(note => note.content).join('\n') + ' ' + aiContext;
       }
 
       const contextParts = [
@@ -289,8 +294,8 @@ export class AiService {
       const runtimeContext = new RuntimeContext();
       runtimeContext.set('accountId', Number(ctx.id));
       const agent = await AiModelFactory.BaseChatAgent({
-        withTools,
-        withOnlineSearch: withOnline,
+        withTools: ctx.managedAccess ? false : withTools,
+        withOnlineSearch: ctx.managedAccess ? false : withOnline,
         extraInstructions: contextParts.join('\n\n'),
       });
       const result = await agent.stream(cleanedConversations, { runtimeContext });

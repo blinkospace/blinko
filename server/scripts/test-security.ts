@@ -13,6 +13,8 @@ for (const suite of [
   "oauth-callback",
   "pending-two-factor",
   "authorization",
+  "token-scopes",
+  "access-tokens",
   "http-auth",
   "http-files",
   "public-http",

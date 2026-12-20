@@ -23,6 +23,7 @@ import { taskRouter } from './task';
 import { aiScheduledTaskRouter } from './aiScheduledTask';
 import { mcpServersRouter } from './mcpServers';
 import { fontRouter } from './font';
+import { accessTokenRouter } from './accessToken';
 export const appRouter = router({
   ai: aiRouter,
   notes: noteRouter,
@@ -42,6 +43,7 @@ export const appRouter = router({
   message: messageRouter,
   mcpServers: mcpServersRouter,
   fonts: fontRouter,
+  accessTokens: accessTokenRouter,
 });
 
 export const createCaller = t.createCallerFactory(appRouter);

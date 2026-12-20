@@ -25,6 +25,8 @@ import { PinoLogger } from '@mastra/loggers';
 import { ModelCapabilities } from './types';
 import { aiModels } from '@shared/index';
 import { MastraVoice } from '@mastra/core/voice';
+import { accountTagPaths, findScopedNoteIds } from '../lib/accessTokenNotes';
+import { queryScopedVectors } from './scopedVectorSearch';
 
 export class AiModelFactory {
   static async queryAndDeleteVectorById(targetId: number) {
@@ -62,7 +64,7 @@ export class AiModelFactory {
     }
   }
 
-  static async queryVector(query: string, accountId: number, _topK?: number) {
+  static async queryVector(query: string, accountId: number, _topK?: number, readTags?: string[]) {
     const { VectorStore, Embeddings } = await AiModelFactory.GetProvider();
     if (!Embeddings) {
       throw new Error("No embeddings model config")
@@ -75,12 +77,12 @@ export class AiModelFactory {
       model: Embeddings,
     });
 
-    const result = await VectorStore.query({
-      indexName: 'blinko',
-      queryVector: embedding,
-      topK: topK,
-    });
-    let filteredResults = result.filter(({ score }) => score >= embeddingMinScore);
+    const result = readTags?.length
+      ? await queryScopedVectors(VectorStore, embedding, await findScopedNoteIds(
+        prisma, { accountId }, [{ id: 'asc' }], readTags, await accountTagPaths(prisma, accountId),
+      ), topK, embeddingMinScore)
+      : await VectorStore.query({ indexName: 'blinko', queryVector: embedding, topK });
+    const filteredResults = result.filter(({ score }) => score >= embeddingMinScore);
 
     const notes =
       (
@@ -132,6 +134,7 @@ export class AiModelFactory {
         return { ...i, score: filteredResults.find((t) => Number(t.metadata?.id) == i.id)?.score ?? 0 };
       }) ?? [];
 
+    if (readTags?.length) notes.sort((a, b) => b.score - a.score);
     let aiContext = notes.map((i) => i.content + '\n') || '';
     return { notes, aiContext: aiContext };
   }

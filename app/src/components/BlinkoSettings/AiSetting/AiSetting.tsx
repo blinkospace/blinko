@@ -54,7 +54,7 @@ export default observer(function AiSetting() {
 
   return (
     <div className='flex flex-col gap-4'>
-      <CollapsibleCard icon="hugeicons:ai-magic" title="AI Providers & Models">
+      <CollapsibleCard icon="hugeicons:ai-magic" title={t('ai-providers-and-models')}>
         <div className="space-y-4">
           <div className="flex justify-between items-center">
             <Button
@@ -66,7 +66,7 @@ export default observer(function AiSetting() {
                 RootStore.Get(DialogStore).setData({
                   isOpen: true,
                   size: '2xl',
-                  title: 'Add Provider',
+                  title: t('add-provider'),
                   content: <ProviderDialogContent />,
                 });
               }}
@@ -94,7 +94,7 @@ export default observer(function AiSetting() {
 
       <McpServersSection />
 
-      <CollapsibleCard icon="hugeicons:api" title="MCP Integration">
+      <CollapsibleCard icon="hugeicons:api" title={t('mcp-integration')}>
         <div className="space-y-4">
           <div className="text-sm text-default-600 mb-4">
             {t('mcp-integration-desc', 'Model Context Protocol (MCP) integration allows AI assistants to connect to Blinko and use its tools.')}
@@ -102,7 +102,7 @@ export default observer(function AiSetting() {
 
           <div className="space-y-3">
             <div>
-              <label className="text-sm font-medium text-default-700">Streamable HTTP Endpoint URL</label>
+              <label className="text-sm font-medium text-default-700">{t('mcp-http-endpoint')}</label>
               <Input
                 value={streamableHttpEndpoint}
                 readOnly
@@ -115,7 +115,7 @@ export default observer(function AiSetting() {
             </div>
 
             <div>
-              <label className="text-sm font-medium text-default-700">Legacy SSE Endpoint URL</label>
+              <label className="text-sm font-medium text-default-700">{t('mcp-sse-endpoint')}</label>
               <Input
                 value={sseEndpoint}
                 readOnly
@@ -128,7 +128,7 @@ export default observer(function AiSetting() {
             </div>
 
             <div>
-              <label className="text-sm font-medium text-default-700">Authorization Token</label>
+              <label className="text-sm font-medium text-default-700">{t('mcp-auth-token')}</label>
               <Input
                 value={user.userInfo.value?.token || ''}
                 readOnly
@@ -140,7 +140,7 @@ export default observer(function AiSetting() {
 
             <div>
               <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-                <label className="text-sm font-medium text-default-700">MCP Client Configuration</label>
+                <label className="text-sm font-medium text-default-700">{t('mcp-client-config')}</label>
                 <Select
                   aria-label={t('transport-type')}
                   selectedKeys={[selectedTransport]}
@@ -151,8 +151,8 @@ export default observer(function AiSetting() {
                     trigger: 'min-h-10 h-10',
                   }}
                 >
-                  <SelectItem key="streamable-http">Streamable HTTP (Recommended)</SelectItem>
-                  <SelectItem key="sse">SSE (Legacy)</SelectItem>
+                  <SelectItem key="streamable-http">{t('mcp-http-recommended')}</SelectItem>
+                  <SelectItem key="sse">{t('mcp-sse-legacy')}</SelectItem>
                 </Select>
               </div>
               <div className="relative">

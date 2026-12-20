@@ -1,8 +1,17 @@
 import { createTool } from '@mastra/core/tools';
 import { z } from 'zod/v3';
 import { verifyToken } from '@server/lib/helper';
+import { isScopeGranted } from '@server/lib/permissions';
 import { AIScheduledTaskJob } from '@server/jobs/aiScheduledTaskJob';
 import { prisma } from '@server/prisma';
+
+async function scheduledTaskAccountId(token: string | undefined, runtimeAccountId: unknown) {
+  if (token === undefined) return Number(runtimeAccountId);
+  const user = await verifyToken(token, { allowScoped: true });
+  if (!user?.sub || user.requiresTwoFactor || !isScopeGranted(user.permissions, 'ai.scheduledTask')) return null;
+  if (runtimeAccountId && String(runtimeAccountId) !== String(user.sub)) return null;
+  return Number(user.sub);
+}
 
 /**
  * Tool for AI to create scheduled tasks
@@ -30,20 +39,8 @@ The prompt is what the AI will execute when the task runs. For example:
     token: z.string().optional().describe("internal use, do not pass!")
   }),
   execute: async ({ context, runtimeContext }) => {
-    const accountId = runtimeContext?.get('accountId');
-    let userId: number;
-
-    if (accountId) {
-      userId = Number(accountId);
-    } else if (context?.token) {
-      const user = await verifyToken(context.token);
-      if (!user) {
-        return { success: false, error: 'Authentication failed' };
-      }
-      userId = Number(user.id);
-    } else {
-      return { success: false, error: 'No authentication provided' };
-    }
+    const userId = await scheduledTaskAccountId(context?.token, runtimeContext?.get('accountId'));
+    if (!userId) return { success: false, error: 'Not authorized to manage scheduled tasks' };
 
     try {
       const result = await AIScheduledTaskJob.createTask({
@@ -82,20 +79,8 @@ export const deleteScheduledTaskTool = createTool({
     token: z.string().optional().describe("internal use, do not pass!")
   }),
   execute: async ({ context, runtimeContext }) => {
-    const accountId = runtimeContext?.get('accountId');
-    let userId: number;
-
-    if (accountId) {
-      userId = Number(accountId);
-    } else if (context?.token) {
-      const user = await verifyToken(context.token);
-      if (!user) {
-        return { success: false, error: 'Authentication failed' };
-      }
-      userId = Number(user.id);
-    } else {
-      return { success: false, error: 'No authentication provided' };
-    }
+    const userId = await scheduledTaskAccountId(context?.token, runtimeContext?.get('accountId'));
+    if (!userId) return { success: false, error: 'Not authorized to manage scheduled tasks' };
 
     try {
       let taskId = context.taskId;
@@ -144,20 +129,8 @@ export const listScheduledTasksTool = createTool({
     token: z.string().optional().describe("internal use, do not pass!")
   }),
   execute: async ({ context, runtimeContext }) => {
-    const accountId = runtimeContext?.get('accountId');
-    let userId: number;
-
-    if (accountId) {
-      userId = Number(accountId);
-    } else if (context?.token) {
-      const user = await verifyToken(context.token);
-      if (!user) {
-        return { success: false, error: 'Authentication failed' };
-      }
-      userId = Number(user.id);
-    } else {
-      return { success: false, error: 'No authentication provided' };
-    }
+    const userId = await scheduledTaskAccountId(context?.token, runtimeContext?.get('accountId'));
+    if (!userId) return { success: false, error: 'Not authorized to manage scheduled tasks' };
 
     try {
       const tasks = await AIScheduledTaskJob.getTasks(userId);

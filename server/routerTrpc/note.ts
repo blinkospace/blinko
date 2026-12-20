@@ -2,11 +2,13 @@ import { withAttachmentShareLinks } from '../lib/attachmentShare';
 import { prepareAttachmentBindings, bindPreparedAttachments } from '../lib/attachmentBinding';
 
 import { z } from 'zod';
+import { TRPCError } from '@trpc/server';
+import { isScopeGranted } from '../lib/permissions';
 import { prisma } from '../prisma';
 import { Prisma } from '@prisma/client';
-import { helper, TagTreeNode } from '@shared/lib/helper';
+import { helper } from '@shared/lib/helper';
 import { _ } from '@shared/lib/lodash';
-import { NoteType } from '../../shared/lib/types';
+import { NoteType, type GlobalConfig } from '../../shared/lib/types';
 import { attachmentsSchema, historySchema, notesSchema, tagSchema, tagsToNoteSchema, commentsSchema } from '@shared/lib/prismaZodType';
 import { getGlobalConfig } from './config';
 import { FileService } from '../lib/files';
@@ -17,12 +19,15 @@ import { cache } from '@shared/lib/cache';
 import { AiModelFactory } from '@server/aiServer/aiModelFactory';
 import { authProcedure, demoAuthMiddleware, publicProcedure, router } from '@server/middleware';
 
-const extractHashtags = (input: string): string[] => {
-  const withoutCodeBlocks = input.replace(/```[\s\S]*?```/g, '');
-  const hashtagRegex = /(?<!:\/\/)(?<=\s|^)#[^\s#]+(?=\s|$)/g;
-  const matches = withoutCodeBlocks.match(hashtagRegex);
-  return matches ? matches : [];
-};
+import {
+  accountTagPaths, assertManagedNoteAction, filterManagedNotes, findScopedNoteIds, forbidden, noteHashtags,
+  requireTokenAction,
+} from '../lib/accessTokenNotes';
+import { tokenNoteScopes, type NoteAction } from '../lib/accessTokens';
+import { deleteNotes } from '../lib/noteDeletion';
+import { addNoteTags, syncNoteTagsAndReferences } from '../lib/noteTags';
+
+export { deleteNotes };
 
 export const noteRouter = router({
   list: authProcedure
@@ -107,11 +112,12 @@ export const noteRouter = router({
     )
     .mutation(async function ({ input, ctx }) {
       const { tagId, type, isArchived, isRecycle, searchText, page, size, orderBy, withFile, withoutTag, withLink, isUseAiQuery, startDate, endDate, isShare, hasTodo } = input;
+      if (isUseAiQuery && ctx.managedAccess?.tagRules != null) requireTokenAction(ctx, 'ai');
       if (isUseAiQuery && searchText?.trim() != '') {
         const cleanedQuery = searchText?.replace(/@/g, '').trim();
         if (cleanedQuery && cleanedQuery.length > 0) {
           if (page == 1) {
-            return await AiService.enhanceQuery({ query: cleanedQuery, ctx });
+            return filterManagedNotes(prisma, ctx, await AiService.enhanceQuery({ query: cleanedQuery, ctx }));
           } else {
             return [];
           }
@@ -195,11 +201,15 @@ export const noteRouter = router({
       const config = await getGlobalConfig({ ctx });
       let timeOrderBy = config?.isOrderByCreateTime ? { createdAt: orderBy } : { updatedAt: orderBy };
 
-      const notes = await prisma.notes.findMany({
-        where,
-        orderBy: [{ isTop: 'desc' }, { sortOrder: 'asc' }, timeOrderBy],
-        skip: (page - 1) * size,
-        take: size,
+      if (ctx.managedAccess) where.accountId = Number(ctx.id);
+      const sort: Prisma.notesOrderByWithRelationInput[] = [
+        { isTop: 'desc' }, { sortOrder: 'asc' }, timeOrderBy,
+        ...(ctx.managedAccess ? [{ id: Prisma.SortOrder.asc }] : []),
+      ];
+      const fetchNotes = (selection: { skip: number; take: number } | { ids: number[] }) => prisma.notes.findMany({
+        where: 'ids' in selection ? { ...where, id: { in: selection.ids } } : where,
+        orderBy: sort,
+        ...('ids' in selection ? {} : selection),
         include: {
           tags: { include: { tag: true } },
           attachments: {
@@ -216,7 +226,7 @@ export const noteRouter = router({
               },
             },
           },
-          references: {
+          references: ctx.managedAccess ? false : {
             select: {
               toNoteId: true,
               toNote: {
@@ -228,7 +238,7 @@ export const noteRouter = router({
               },
             },
           },
-          referencedBy: {
+          referencedBy: ctx.managedAccess ? false : {
             select: {
               fromNoteId: true,
               fromNote: {
@@ -246,13 +256,28 @@ export const noteRouter = router({
               histories: true,
             },
           },
-          internalShares: true,
+          internalShares: ctx.managedAccess ? false : true,
         },
       });
 
+      const offset = (page - 1) * size;
+      if (ctx.managedAccess) {
+        const scopes = tokenNoteScopes(ctx.managedAccess, 'read');
+        if (!scopes.length) return filterManagedNotes(prisma, ctx, await fetchNotes({ skip: offset, take: size }));
+        const paths = await accountTagPaths(prisma, Number(ctx.id));
+        const ids = await findScopedNoteIds(prisma, where, sort, scopes, paths, offset, size);
+        if (!ids.length) return [];
+        const hydrated = await filterManagedNotes(prisma, ctx, await fetchNotes({ ids }), paths);
+        const byId = new Map(hydrated.map(note => [note.id, note]));
+        return ids.flatMap(id => {
+          const note = byId.get(id);
+          return note ? [note] : [];
+        });
+      }
+      const notes = await fetchNotes({ skip: offset, take: size });
       return notes.map((note) => ({
         ...note,
-        isInternalShared: note.internalShares.length > 0,
+        isInternalShared: (note.internalShares?.length ?? 0) > 0,
       }));
     }),
   publicList: publicProcedure
@@ -581,6 +606,7 @@ export const noteRouter = router({
         notesSchema.merge(
           z.object({
             attachments: z.array(attachmentsSchema),
+            comments: z.any().optional(),
             tags: z.array(
               tagsToNoteSchema.merge(
                 z.object({
@@ -626,9 +652,10 @@ export const noteRouter = router({
     )
     .mutation(async function ({ input, ctx }) {
       const { id } = input;
-      return await prisma.notes.findFirst({
+      const note = await prisma.notes.findFirst({
         where: {
           id,
+          ...(ctx.managedAccess && { accountId: Number(ctx.id) }),
           OR: [
             { accountId: Number(ctx.id) },
             { internalShares: { some: { accountId: Number(ctx.id) } } }
@@ -641,7 +668,8 @@ export const noteRouter = router({
             },
           },
           attachments: true,
-          references: {
+          comments: Boolean(ctx.managedAccess),
+          references: ctx.managedAccess ? false : {
             select: {
               toNoteId: true,
               toNote: {
@@ -653,7 +681,7 @@ export const noteRouter = router({
               },
             },
           },
-          referencedBy: {
+          referencedBy: ctx.managedAccess ? false : {
             select: {
               fromNoteId: true,
               fromNote: {
@@ -668,6 +696,10 @@ export const noteRouter = router({
           _count: { select: { comments: true, histories: true } },
         },
       });
+      if (!ctx.managedAccess) return note;
+      const [allowed] = await filterManagedNotes(prisma, ctx, note ? [note] : []);
+      if (!allowed) throw forbidden();
+      return allowed;
     }),
   dailyReviewNoteList: authProcedure
     .meta({ openapi: { method: 'GET', path: '/v1/note/daily-review-list', summary: 'Query daily review note list', protect: true, tags: ['Note'] } })
@@ -869,6 +901,31 @@ export const noteRouter = router({
     .mutation(async function ({ input, ctx }) {
       let { id, isArchived, isRecycle, type, attachments, content, isTop, isShare, references } = input;
 
+      const editsNote = content !== null || type !== -1 || isArchived !== null || isTop !== null
+        || isShare !== null || attachments.length > 0 || references !== undefined
+        || input.createdAt || input.updatedAt || input.metadata !== undefined;
+      const noteAction: NoteAction = id ? (isRecycle === true && !editsNote ? 'delete' : 'update') : 'create';
+      const checkManagedUpsert = async (db: Prisma.TransactionClient) => {
+        const ids = id ? [id] : [];
+        await assertManagedNoteAction(db, ctx, noteAction, ids, id ? content : (content ?? ''));
+        if (isRecycle === true && noteAction !== 'delete') await assertManagedNoteAction(db, ctx, 'delete', ids);
+        if (isShare === true) await assertManagedNoteAction(db, ctx, 'read', ids, id ? content : (content ?? ''));
+      };
+      if (ctx.managedAccess) {
+        if (id !== undefined && (!Number.isSafeInteger(id) || id <= 0)) throw forbidden();
+        if (isRecycle === true) {
+          if (!id) throw forbidden();
+          requireTokenAction(ctx, 'delete');
+        }
+        requireTokenAction(ctx, noteAction);
+        if (isShare === true) requireTokenAction(ctx, 'share');
+        if (references !== undefined) throw forbidden();
+      }
+
+      if (isRecycle === true && !isScopeGranted(ctx.permissions, 'notes.trashMany')) {
+        throw new TRPCError({ code: 'FORBIDDEN' });
+      }
+
       // Check for internal sharing permission if updating an existing note
       if (id) {
         const notePermission = await prisma.notes.findFirst({
@@ -888,6 +945,7 @@ export const noteRouter = router({
         });
 
         if (!notePermission) {
+          if (ctx.managedAccess) throw forbidden();
           throw new Error('Note not found or you do not have edit permission');
         }
 
@@ -901,15 +959,19 @@ export const noteRouter = router({
         }
       }
 
-      const tagTree = helper.buildHashTagTreeFromHashString(extractHashtags(content?.replace(/\\/g, '') + ' '));
-      let newTags: Prisma.tagCreateManyInput[] = [];
-      const config = await getGlobalConfig({ ctx });
+      const tagTree = helper.buildHashTagTreeFromHashString(noteHashtags(content ?? ''));
+      const config: Partial<GlobalConfig> = ctx.managedAccess
+        ? { embeddingModelId: (await getGlobalConfig({ useAdmin: true })).embeddingModelId }
+        : await getGlobalConfig({ ctx });
 
       const markdownImages =
         content?.match(/!\[.*?\]\((\/api\/(?:s3)?file\/[^)]+)\)/g)?.map((match) => {
           const matches = /!\[.*?\]\((\/api\/(?:s3)?file\/[^)]+)\)/.exec(match);
           return matches?.[1] || '';
         }) || [];
+      if (ctx.managedAccess && (attachments.length || markdownImages.length)) {
+        await checkManagedUpsert(prisma);
+      }
       // Validate every registered attachment before notes, history, tags or
       // references can change. Markdown images follow the same owner boundary.
       const preparedAttachments = await prepareAttachmentBindings(
@@ -922,23 +984,6 @@ export const noteRouter = router({
       attachments = preparedAttachments.map(file => ({
         path: file.path, name: file.name, size: Number(file.size), type: file.type,
       }));
-
-      const handleAddTags = async (tagTree: TagTreeNode[], parentTag: Prisma.tagCreateManyInput | undefined, noteId?: number) => {
-        for (const i of tagTree) {
-          let hasTag = await prisma.tag.findFirst({ where: { name: i.name, parent: parentTag?.id ?? 0, accountId: Number(ctx.id) } });
-          if (!hasTag) {
-            hasTag = await prisma.tag.create({ data: { name: i.name, parent: parentTag?.id ?? 0, accountId: Number(ctx.id) } });
-          }
-          if (noteId) {
-            const hasRelation = await prisma.tagsToNote.findFirst({ where: { tag: hasTag, noteId } });
-            !hasRelation && (await prisma.tagsToNote.create({ data: { tagId: hasTag.id, noteId } }));
-          }
-          if (i?.children) {
-            await handleAddTags(i.children, hasTag, noteId);
-          }
-          newTags.push(hasTag);
-        }
-      };
 
       const update: Prisma.notesUpdateInput = {
         ...(type !== -1 && { type }),
@@ -968,6 +1013,7 @@ export const noteRouter = router({
 
       if (id) {
         const note = await prisma.$transaction(async (tx) => {
+          await checkManagedUpsert(tx);
           const existingNote = await tx.notes.findUnique({
             where: { id },
             select: {
@@ -1017,90 +1063,14 @@ export const noteRouter = router({
             data: update,
           });
           await bindPreparedAttachments(tx, preparedAttachments, Number(ctx.id), note.id, id);
+          if (ctx.managedAccess && content !== null) await syncNoteTagsAndReferences(tx, tagTree, note.id, Number(ctx.id), references);
           return note;
-        });
+        }, ctx.managedAccess ? { isolationLevel: Prisma.TransactionIsolationLevel.Serializable } : undefined);
         if (content == null) {
           SendWebhook({ ...note, attachments }, isRecycle ? 'delete' : 'update', ctx);
-          return note;
+          return ctx.managedAccess ? { id: note.id } : note;
         }
-        const oldTagsInThisNote = await prisma.tagsToNote.findMany({ where: { noteId: note.id }, include: { tag: true } });
-        await handleAddTags(tagTree, undefined, note.id);
-        const oldTags = oldTagsInThisNote.map((i) => i.tag).filter((i) => !!i);
-        const oldTagsString = oldTags.map((i) => `${i?.name}<key>${i?.parent}`);
-        const newTagsString = newTags.map((i) => `${i?.name}<key>${i?.parent}`);
-        const needTobeAddedRelationTags = _.difference(newTagsString, oldTagsString);
-        const needToBeDeletedRelationTags = _.difference(oldTagsString, newTagsString);
-
-        // handle references
-        const oldReferences = await prisma.noteReference.findMany({ where: { fromNoteId: note.id } });
-        const oldReferencesIds = oldReferences.map((ref) => ref.toNoteId);
-        if (references !== undefined) {
-          const needToBeAddedReferences = _.difference(references || [], oldReferencesIds);
-          const needToBeDeletedReferences = _.difference(oldReferencesIds, references || []);
-
-          // references delete old references
-          if (needToBeDeletedReferences.length != 0) {
-            await prisma.noteReference.deleteMany({
-              where: {
-                fromNoteId: note.id,
-                toNoteId: { in: needToBeDeletedReferences },
-              },
-            });
-          }
-
-          // add new references
-          if (needToBeAddedReferences.length != 0) {
-            await prisma.noteReference.createMany({
-              data: needToBeAddedReferences.map((toNoteId) => ({ fromNoteId: note.id, toNoteId })),
-            });
-          }
-        }
-
-        if (needToBeDeletedRelationTags.length != 0) {
-          await prisma.tagsToNote.deleteMany({
-            where: {
-              note: {
-                id: note.id,
-              },
-              tag: {
-                id: {
-                  in: needToBeDeletedRelationTags
-                    .map((i) => {
-                      const [name, parent] = i.split('<key>');
-                      return oldTags.find((t) => t?.name == name && t?.parent == Number(parent))!.id;
-                    })
-                    .filter((i) => !!i),
-                },
-              },
-            },
-          });
-        }
-
-        if (needTobeAddedRelationTags.length != 0) {
-          for (const relationTag of needTobeAddedRelationTags) {
-            const [name, parent] = relationTag.split('<key>');
-            const tagId = newTags.find((t) => t.name == name && t.parent == Number(parent))?.id;
-            if (tagId) {
-              try {
-                await prisma.tagsToNote.create({
-                  data: { noteId: note.id, tagId },
-                });
-              } catch (error) {
-                if (error.code !== 'P2002') {
-                  throw error;
-                }
-              }
-            }
-          }
-        }
-
-        // delete unused tags
-        const allTagsIds = oldTags?.map((i) => i?.id);
-        const usingTags = (await prisma.tagsToNote.findMany({ where: { tagId: { in: allTagsIds } } })).map((i) => i.tagId).filter((i) => !!i);
-        const needTobeDeledTags = _.difference(allTagsIds, usingTags);
-        if (needTobeDeledTags) {
-          await prisma.tag.deleteMany({ where: { id: { in: needTobeDeledTags }, accountId: Number(ctx.id) } });
-        }
+        if (!ctx.managedAccess) await syncNoteTagsAndReferences(prisma, tagTree, note.id, Number(ctx.id), references);
 
         if (config?.embeddingModelId) {
           AiService.embeddingUpsert({ id: note.id, content: note.content, type: 'update', createTime: note.createdAt!, updatedAt: note.updatedAt });
@@ -1110,10 +1080,11 @@ export const noteRouter = router({
         }
 
         SendWebhook({ ...note, attachments }, isRecycle ? 'delete' : 'update', ctx);
-        return note;
+        return ctx.managedAccess ? { id: note.id } : note;
       } else {
         try {
           const note = await prisma.$transaction(async (tx) => {
+            await checkManagedUpsert(tx);
             const created = await tx.notes.create({
               data: {
                 content: content ?? '',
@@ -1127,9 +1098,10 @@ export const noteRouter = router({
               },
             });
             await bindPreparedAttachments(tx, preparedAttachments, Number(ctx.id), created.id);
+            if (ctx.managedAccess) await addNoteTags(tx, tagTree, created.id, Number(ctx.id));
             return created;
-          });
-          await handleAddTags(tagTree, undefined, note.id);
+          }, ctx.managedAccess ? { isolationLevel: Prisma.TransactionIsolationLevel.Serializable } : undefined);
+          if (!ctx.managedAccess) await addNoteTags(prisma, tagTree, note.id, Number(ctx.id));
           //add references
           if (references && references.length > 0) {
             await prisma.noteReference.createMany({
@@ -1209,9 +1181,9 @@ export const noteRouter = router({
 
           SendWebhook({ ...note, attachments }, 'create', ctx);
 
-          return note;
+          return ctx.managedAccess ? { id: note.id } : note;
         } catch (error) {
-          console.log(error);
+          if (!ctx.managedAccess || !(error instanceof TRPCError)) console.log(error);
           throw error;
         }
       }
@@ -1240,39 +1212,45 @@ export const noteRouter = router({
         return result;
       };
 
-      const note = await prisma.notes.findFirst({
-        where: {
-          id,
-          accountId: Number(ctx.id),
-        },
-      });
-
-      if (!note) {
-        throw new Error('Note not found');
-      }
-
-      if (isCancel) {
-        return await prisma.notes.update({
-          where: { id },
-          data: {
-            isShare: false,
-            sharePassword: '',
-            shareExpiryDate: null,
-            shareEncryptedUrl: null,
+      const share = async (db: Prisma.TransactionClient) => {
+        await assertManagedNoteAction(db, ctx, 'read', [id]);
+        const note = await db.notes.findFirst({
+          where: {
+            id,
+            accountId: Number(ctx.id),
           },
         });
-      } else {
-        const shareId = note.shareEncryptedUrl || generateShareId();
-        return await prisma.notes.update({
-          where: { id },
-          data: {
-            isShare: true,
-            shareEncryptedUrl: shareId,
-            sharePassword: password,
-            shareExpiryDate: expireAt,
-          },
-        });
-      }
+
+        if (!note) {
+          throw new Error('Note not found');
+        }
+
+        if (isCancel) {
+          return await db.notes.update({
+            where: { id },
+            data: {
+              isShare: false,
+              sharePassword: '',
+              shareExpiryDate: null,
+              shareEncryptedUrl: null,
+            },
+          });
+        } else {
+          const shareId = note.shareEncryptedUrl || generateShareId();
+          return await db.notes.update({
+            where: { id },
+            data: {
+              isShare: true,
+              shareEncryptedUrl: shareId,
+              sharePassword: password,
+              shareExpiryDate: expireAt,
+            },
+          });
+        }
+      };
+      if (!ctx.managedAccess) return share(prisma);
+      const note = await prisma.$transaction(share, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+      return { ...note, sharePassword: '' };
     }),
   updateMany: authProcedure
     .meta({ openapi: { method: 'POST', path: '/v1/note/batch-update', summary: 'Batch update note', protect: true, tags: ['Note'] } })
@@ -1300,6 +1278,14 @@ export const noteRouter = router({
     .output(z.any())
     .mutation(async function ({ input, ctx }) {
       const { ids } = input;
+      if (ctx.managedAccess) {
+        const result = await prisma.$transaction(async (tx) => {
+          await assertManagedNoteAction(tx, ctx, 'delete', ids);
+          return tx.notes.updateMany({ where: { id: { in: ids }, accountId: Number(ctx.id) }, data: { isRecycle: true } });
+        }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+        SendWebhook({ ids }, 'delete', ctx);
+        return result;
+      }
       SendWebhook({ ids }, 'delete', ctx);
       return await prisma.notes.updateMany({ where: { id: { in: ids }, accountId: Number(ctx.id) }, data: { isRecycle: true } });
     }),
@@ -1313,6 +1299,7 @@ export const noteRouter = router({
     )
     .output(z.any())
     .mutation(async function ({ input, ctx }) {
+      if (ctx.managedAccess) return deleteNotes(input.ids, ctx);
       // Verify user owns all notes (internally shared users cannot delete)
       const notes = await prisma.notes.findMany({
         where: {
@@ -1814,65 +1801,3 @@ let insertNoteReference = async ({ fromNoteId, toNoteId, accountId }) => {
     },
   });
 };
-
-export async function deleteNotes(ids: number[], ctx: Context) {
-  const notes = await prisma.notes.findMany({
-    where: { id: { in: ids }, accountId: Number(ctx.id) },
-    include: {
-      tags: { include: { tag: true } },
-      attachments: true,
-      references: true,
-      referencedBy: true,
-    },
-  });
-
-  const handleDeleteRelation = async () => {
-    for (const note of notes) {
-      SendWebhook({ ...note }, 'delete', ctx);
-      await prisma.tagsToNote.deleteMany({ where: { noteId: note.id } });
-
-      await prisma.noteReference.deleteMany({
-        where: {
-          OR: [{ fromNoteId: note.id }, { toNoteId: note.id }],
-        },
-      });
-
-      const allTagsInThisNote = note.tags || [];
-      const oldTags = allTagsInThisNote.map((i) => i.tag).filter((i) => !!i);
-      const allTagsIds = oldTags?.map((i) => i?.id);
-      const usingTags = (
-        await prisma.tagsToNote.findMany({
-          where: { tagId: { in: allTagsIds } },
-          include: { tag: true },
-        })
-      )
-        .map((i) => i.tag?.id)
-        .filter((i) => !!i);
-      const needTobeDeledTags = _.difference(allTagsIds, usingTags);
-      if (needTobeDeledTags?.length) {
-        await prisma.tag.deleteMany({ where: { id: { in: needTobeDeledTags }, accountId: Number(ctx.id) } });
-      }
-
-      if (note.attachments?.length) {
-        for (const attachment of note.attachments) {
-          try {
-            await FileService.deleteFile(attachment.path);
-          } catch (error) {
-            console.log('delete attachment error:', error);
-          }
-        }
-        await prisma.attachments.deleteMany({
-          where: { id: { in: note.attachments.map((i) => i.id) } },
-        });
-      }
-
-      AiModelFactory.queryAndDeleteVectorById(note.id);
-    }
-  };
-
-  await handleDeleteRelation();
-  await prisma.comments.deleteMany({ where: { noteId: { in: ids } } });
-  await prisma.notes.deleteMany({ where: { id: { in: ids }, accountId: Number(ctx.id) } });
-  await prisma.noteHistory.deleteMany({ where: { noteId: { in: ids }, accountId: Number(ctx.id) } });
-  return { ok: true };
-}

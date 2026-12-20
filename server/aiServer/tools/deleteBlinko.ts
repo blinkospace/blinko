@@ -1,7 +1,6 @@
-import { userCaller } from '@server/routerTrpc/_app';
 import { createTool } from '@mastra/core/tools';
 import { z } from 'zod/v3';
-import { verifyToken } from '@server/lib/helper';
+import { createToolCaller } from './toolCaller';
 
 export const deleteBlinkoTool = createTool({
   id: 'delete-blinko-tool',
@@ -12,17 +11,11 @@ export const deleteBlinkoTool = createTool({
     token: z.string().optional().describe("internal use, do not pass!")
   }),
   execute: async ({ context, runtimeContext }) => {
-    const accountId = runtimeContext?.get('accountId') || (await verifyToken(context.token))?.sub;
-
     try {
-      const caller = userCaller({
-        id: String(accountId),
-        exp: 0,
-        iat: 0,
-        name: 'admin',
-        sub: String(accountId),
-        role: 'superadmin'
-      })
+      const caller = await createToolCaller({
+        token: context.token,
+        runtimeContext,
+      });
       const note = await caller.notes.trashMany({
         ids: context.ids
       })
