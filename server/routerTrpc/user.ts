@@ -6,6 +6,7 @@ import { Prisma } from '@prisma/client';
 import { accountsSchema } from '@shared/lib/prismaZodType';
 import { hashPassword, verifyPassword } from '@prisma/seed';
 import { generateTOTP, generateTOTPQRCode, verifyTOTP, generateApiToken } from "@server/lib/helper";
+import { LOW_PERMISSION_TOKEN_PERMISSIONS } from "@server/lib/permissions";
 import { deleteNotes } from './note';
 import { createSeed } from '@prisma/seedData';
 import { getGlobalConfig } from './config';
@@ -315,8 +316,7 @@ export const userRouter = router({
         id: user.id,
         name: user.name ?? '',
         role: user.role,
-        permissions: ['notes.upsert', 'ai.completions', 'users.list', 'users.genTokenByUserId']
-      });
+      }, [...LOW_PERMISSION_TOKEN_PERMISSIONS]);
 
       return { token };
     }),

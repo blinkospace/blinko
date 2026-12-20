@@ -1,8 +1,7 @@
-import { userCaller } from '@server/routerTrpc/_app';
 import { NoteType } from '@shared/lib/types';
 import { createTool } from '@mastra/core/tools';
 import { z } from 'zod/v3';
-import { verifyToken } from '@server/lib/helper';
+import { createToolCaller } from './toolCaller';
 
 export const upsertBlinkoTool = createTool({
   id: 'upsert-blinko-tool',
@@ -13,9 +12,7 @@ export const upsertBlinkoTool = createTool({
     token: z.string().optional().describe("internal use, do not pass!")
   }),
   execute: async ({ context, runtimeContext }) => {
-    const accountId = runtimeContext?.get('accountId') || (await verifyToken(context.token))?.sub;
-    
-    console.log(`create note:${context.content}, type:${context.type}, accountId:${accountId}`);
+    console.log(`create note:${context.content}, type:${context.type}`);
     
     // Convert string type to NoteType enum
     let noteType: NoteType;
@@ -38,14 +35,10 @@ export const upsertBlinkoTool = createTool({
     }
     
     try {
-      const caller = userCaller({
-        id: String(accountId),
-        exp: 0,
-        iat: 0,
-        name: 'admin',
-        sub: String(accountId),
-        role: 'superadmin'
-      })
+      const caller = await createToolCaller({
+        token: context.token,
+        runtimeContext,
+      });
       const note = await caller.notes.upsert({
         content: context.content,
         type: noteType,

@@ -2,6 +2,8 @@ import { withAttachmentShareLinks } from '../lib/attachmentShare';
 import { prepareAttachmentBindings, bindPreparedAttachments } from '../lib/attachmentBinding';
 
 import { z } from 'zod';
+import { TRPCError } from '@trpc/server';
+import { isScopeGranted } from '../lib/permissions';
 import { prisma } from '../prisma';
 import { Prisma } from '@prisma/client';
 import { helper, TagTreeNode } from '@shared/lib/helper';
@@ -868,6 +870,10 @@ export const noteRouter = router({
     .output(z.any())
     .mutation(async function ({ input, ctx }) {
       let { id, isArchived, isRecycle, type, attachments, content, isTop, isShare, references } = input;
+
+      if (isRecycle === true && !isScopeGranted(ctx.permissions, 'notes.trashMany')) {
+        throw new TRPCError({ code: 'FORBIDDEN' });
+      }
 
       // Check for internal sharing permission if updating an existing note
       if (id) {

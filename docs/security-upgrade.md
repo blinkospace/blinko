@@ -8,7 +8,13 @@ Update the server and matching clients together. Back up persistent data and ret
 - Existing stdio MCP configurations require server-operator approval through `BLINKO_MCP_STDIO_ALLOWLIST`. Supply a JSON array of exact command, argument and environment tuples. For example: `[{"command":"node","args":["/opt/blinko-mcp/server.js"],"env":{}}]`. Approve only operator-controlled programs. HTTP MCP transports retain their existing configuration behavior.
 - Set `NEXT_PUBLIC_BASE_URL` or `NEXTAUTH_URL` to the public application origin.
 - Refresh previously cached attachment responses at the CDN/proxy when applicable. New response headers do not expire previously cached objects automatically.
-- Preserve database/file volumes, signing secrets and storage credentials throughout the upgrade.
+- Preserve database/file volumes and storage credentials throughout the upgrade. Keep signing secrets stable except when rotating affected credentials as described below.
+
+## Previously issued low-permission tokens
+
+Earlier versions could issue a low-permission token without a permissions claim. The server cannot distinguish that token from a full API token after the upgrade. Generating a replacement alone leaves the old token valid.
+
+If your deployment issued low-permission tokens with an affected version, rotate the active JWT signing secret across all instances in a coordinated maintenance window. This invalidates existing JWT sessions and full API tokens as well. Sign in again, regenerate the API credentials used by integrations, and distribute newly issued scoped tokens to note-only clients.
 
 ## Database compatibility
 

@@ -5,6 +5,7 @@ import { SSEServerTransport } from '@modelcontextprotocol/sdk/server/sse.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 import { getTokenFromRequest } from '@server/lib/helper';
+import { isMcpToolAllowed } from '@server/lib/permissions';
 import { searchBlinkoTool } from '@server/aiServer/tools/searchBlinko';
 import { upsertBlinkoTool } from '@server/aiServer/tools/createBlinko';
 import { updateBlinkoTool } from '@server/aiServer/tools/updateBlinko';
@@ -67,8 +68,8 @@ function getSseSessionId(req: express.Request): string | undefined {
 
 async function authenticateRequest(req: express.Request, res: express.Response): Promise<AuthContext | null> {
   try {
-    const authContext = await getTokenFromRequest(req);
-    if (!authContext) {
+    const authContext = await getTokenFromRequest(req, { allowScoped: true });
+    if (!authContext?.sub || ('requiresTwoFactor' in authContext && authContext.requiresTwoFactor)) {
       res.status(401).json({ error: 'Unauthorized' });
       return null;
     }
@@ -82,7 +83,11 @@ async function authenticateRequest(req: express.Request, res: express.Response):
 }
 
 function isSameSessionUser(currentAuth: AuthContext, sessionAuth: AuthContext): boolean {
-  return currentAuth.id === sessionAuth.id && currentAuth.role === sessionAuth.role;
+  const currentScopes = JSON.stringify(currentAuth.permissions);
+  const sessionScopes = JSON.stringify(sessionAuth.permissions);
+  return currentAuth.id === sessionAuth.id
+    && currentAuth.role === sessionAuth.role
+    && currentScopes === sessionScopes;
 }
 
 async function authenticateSessionRequest(
@@ -137,14 +142,14 @@ function cleanupTransport(
   console.log(`[MCP SSE] Session closed: ${sessionId}`);
 }
 
-function createBlinkoMcpServer(getAuthContext: () => AuthContext) {
+function createBlinkoMcpServer(authContext: AuthContext, getAuthContext: () => AuthContext) {
   const server = new McpServer({
     name: 'blinko-mcp-server',
     version: '1.0.0',
   });
 
   const createToolWithContext = (toolName: string, tool: any) => {
-    const mcpSchema = tool.inputSchema.shape;
+    const { token: _internalToken, ...mcpSchema } = tool.inputSchema.shape;
 
     server.registerTool(
       toolName,
@@ -155,6 +160,12 @@ function createBlinkoMcpServer(getAuthContext: () => AuthContext) {
       async (args: Record<string, unknown>) => {
         try {
           const authContext = getAuthContext();
+          // Checked again on every call: a restricted token must not be able to invoke a tool by
+          // name even when that tool is hidden from `tools/list`.
+          if (!isMcpToolAllowed(toolName, authContext.permissions)) {
+            throw new Error('This token does not have permission to call this tool');
+          }
+
           const finalContext = {
             ...args,
             token: authContext.token,
@@ -168,7 +179,7 @@ function createBlinkoMcpServer(getAuthContext: () => AuthContext) {
                 text: typeof result === 'string' ? result : JSON.stringify(result, null, 2),
               },
             ],
-            structuredContent: result,
+            ...(result && typeof result === 'object' && !Array.isArray(result) && { structuredContent: result }),
           };
         } catch (error) {
           console.error(`Tool ${toolName} error:`, error);
@@ -188,16 +199,26 @@ function createBlinkoMcpServer(getAuthContext: () => AuthContext) {
     );
   };
 
-  createToolWithContext('searchBlinko', searchBlinkoTool);
-  createToolWithContext('upsertBlinko', upsertBlinkoTool);
-  createToolWithContext('updateBlinko', updateBlinkoTool);
-  createToolWithContext('deleteBlinko', deleteBlinkoTool);
-  createToolWithContext('createComment', createCommentTool);
-  createToolWithContext('webSearch', webSearchTool);
-  createToolWithContext('webExtra', webExtra);
-  createToolWithContext('createScheduledTask', createScheduledTaskTool);
-  createToolWithContext('deleteScheduledTask', deleteScheduledTaskTool);
-  createToolWithContext('listScheduledTasks', listScheduledTasksTool);
+  // Only register the tools this token may use, so `tools/list` never advertises destructive
+  // tools such as `deleteBlinko` to a restricted token.
+  const tools: Array<[string, any]> = [
+    ['searchBlinko', searchBlinkoTool],
+    ['upsertBlinko', upsertBlinkoTool],
+    ['updateBlinko', updateBlinkoTool],
+    ['deleteBlinko', deleteBlinkoTool],
+    ['createComment', createCommentTool],
+    ['webSearch', webSearchTool],
+    ['webExtra', webExtra],
+    ['createScheduledTask', createScheduledTaskTool],
+    ['deleteScheduledTask', deleteScheduledTaskTool],
+    ['listScheduledTasks', listScheduledTasksTool],
+  ];
+
+  for (const [toolName, tool] of tools) {
+    if (isMcpToolAllowed(toolName, authContext.permissions)) {
+      createToolWithContext(toolName, tool);
+    }
+  }
 
   return server;
 }
@@ -208,7 +229,7 @@ async function createStreamableTransport(authContext: AuthContext): Promise<Stre
     authContext,
     transport: undefined as unknown as StreamableHTTPServerTransport,
   };
-  const server = createBlinkoMcpServer(() => session.authContext);
+  const server = createBlinkoMcpServer(authContext, () => session.authContext);
 
   transport = new StreamableHTTPServerTransport({
     sessionIdGenerator: () => randomUUID(),
@@ -238,7 +259,7 @@ async function createSseTransport(
   res: express.Response,
 ): Promise<SSEServerTransport> {
   let session!: SseSession;
-  const server = createBlinkoMcpServer(() => session.authContext);
+  const server = createBlinkoMcpServer(authContext, () => session.authContext);
   const transport = new SSEServerTransport('/messages', res);
   const sessionId = transport.sessionId;
 

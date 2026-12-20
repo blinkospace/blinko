@@ -193,10 +193,11 @@ export const generateToken = async (user: any, twoFactorVerified = false) => {
   );
 };
 
-export const verifyToken = async (token: string) => {
+export const verifyToken = async (token: string, { allowScoped = false } = {}) => {
   const secret = await getNextAuthSecret();
   try {
     const decoded = jwt.verify(token, secret) as User;
+    if (decoded.permissions !== undefined && !allowScoped) return null;
     return decoded;
   } catch (error) {
     console.error('Token verification failed:', error);
@@ -204,20 +205,20 @@ export const verifyToken = async (token: string) => {
   }
 };
 
-export const getTokenFromRequest = async (req: ExpressRequest) => {
+export const getTokenFromRequest = async (req: ExpressRequest, { allowScoped = false } = {}) => {
   try {
     if (req.headers && typeof req.headers === 'object') {
       const authHeader = req.headers.authorization;
       if (authHeader) {
         const token = authHeader.replace("Bearer ", "");
-        const tokenData = await verifyToken(token);
+        const tokenData = await verifyToken(token, { allowScoped });
         if (tokenData) return { ...tokenData, id: tokenData.sub, token };
       }
     }
 
     if (req.query && req.query.token) {
       const token = req.query.token as string;
-      const tokenData = await verifyToken(token);
+      const tokenData = await verifyToken(token, { allowScoped });
       if (tokenData) return { ...tokenData, id: tokenData.sub, token };
     }
 
