@@ -926,5 +926,19 @@
   "ai-embedding-management": "向量索引管理",
   "ai-embedding-top-k": "返回结果数（Top K）",
   "ai-embedding-score": "相似度分数",
-  "ai-embedding-value": "当前值"
+  "ai-embedding-value": "当前值",
+  "access-token-go": "前往令牌管理",
+  "access-token-master": "主访问令牌（全权访问令牌）",
+  "access-token-master-help": "全权主令牌，可访问所有接口与管理操作；外部 AI / Bot 请使用下方按标签隔离的受管令牌。",
+  "access-token-show": "显示",
+  "access-token-hide": "隐藏",
+  "access-token-reset": "刷新重置",
+  "access-token-specific-tags": "指定标签范围",
+  "access-token-add-tag": "添加标签",
+  "access-token-select-required": "请至少选择一个标签；不限制时请选择「不限全部标签」。",
+  "access-token-custom-secret": "自定义令牌密钥（可选）",
+  "access-token-custom-help": "留空自动生成强随机密钥；自定义至少 16 位字母、数字、_ 或 -，自动补 blk_ 前缀。",
+  "access-token-custom-invalid": "密钥需为 16–256 位字母、数字、_ 或 -（不含 blk_ 前缀）。",
+  "access-token-secret-conflict": "该密钥已被使用，请更换后重试。",
+  "access-token-tag-load-error": "标签列表加载失败，仍可手动添加标签。"
 }

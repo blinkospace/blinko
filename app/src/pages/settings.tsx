@@ -162,6 +162,11 @@ const Page = observer(() => {
   const blinkoStore = RootStore.Get(BlinkoStore);
   const { t } = useTranslation();
   const [selected, setSelected] = useState<string>('basic');
+  useEffect(() => {
+    const open = () => setSelected('access-tokens');
+    window.addEventListener('blinko:token-settings', open);
+    return () => window.removeEventListener('blinko:token-settings', open);
+  }, []);
   const isMobile = useMediaQuery('(max-width: 768px)');
 
   const getVisibleSettings = () => {

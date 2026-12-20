@@ -2,7 +2,7 @@ import { TRPCError } from '@trpc/server';
 import type { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { authProcedure, demoAuthMiddleware, router, superAdminAuthMiddleware } from '../middleware';
-import { tokenActions, tokenChannels, generateAccessToken } from '../lib/accessTokens';
+import { tokenActions, tokenChannels, generateAccessToken, hashAccessToken } from '../lib/accessTokens';
 import { prisma } from '../prisma';
 
 const manage = authProcedure.use(superAdminAuthMiddleware);
@@ -34,13 +34,25 @@ export const accessTokenRouter = router({
     where: { userId: Number(ctx.id) }, select, orderBy: { id: 'desc' },
   })),
   create: mutate.input(fields.extend({
+    customSecret: z.string().regex(/^(?:blk_)?[A-Za-z0-9_-]+$/).max(260).refine(value => value.replace(/^blk_/, '').length >= 16 && value.replace(/^blk_/, '').length <= 256).optional(),
     channels: fields.shape.channels.default(['api', 'mcp']),
     actions: fields.shape.actions.default(['read', 'create', 'update']),
     readTags: scopes.default([]), writeTags: scopes.default([]), expiresAt: z.date().nullable().default(null),
   })).mutation(async ({ ctx, input }) => {
-    const { token, ...secret } = generateAccessToken();
-    const item = await prisma.accessToken.create({ data: { ...input, ...secret, userId: Number(ctx.id) }, select });
-    return { ...item, token };
+    const { customSecret, ...data } = input;
+    const generated = generateAccessToken();
+    const token = customSecret ? (customSecret.startsWith('blk_') ? customSecret : 'blk_' + customSecret) : generated.token;
+    const tokenHash = hashAccessToken(token);
+    if (await prisma.accessToken.findUnique({ where: { tokenHash } })) {
+      throw new TRPCError({ code: 'CONFLICT', message: 'access-token-secret-conflict' });
+    }
+    try {
+      const item = await prisma.accessToken.create({ data: { ...data, tokenHash, tokenPrefix: token.slice(0, 12), userId: Number(ctx.id) }, select });
+      return { ...item, token };
+    } catch (error) {
+      if ((error as { code?: string }).code === 'P2002') throw new TRPCError({ code: 'CONFLICT', message: 'access-token-secret-conflict' });
+      throw error;
+    }
   }),
   update: mutate.input(fields.partial().extend({ id, enabled: z.boolean().optional() }))
     .mutation(async ({ ctx, input }) => {

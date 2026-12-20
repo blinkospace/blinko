@@ -909,5 +909,19 @@
   "ai-embedding-management": "Embedding Management",
   "ai-embedding-top-k": "Top K",
   "ai-embedding-score": "Score",
-  "ai-embedding-value": "Value"
+  "ai-embedding-value": "Value",
+  "access-token-go": "Go to token management",
+  "access-token-master": "Master access token (full access)",
+  "access-token-master-help": "Full access to all APIs and administration. Use tag-scoped managed tokens below for external AI / Bots.",
+  "access-token-show": "Show",
+  "access-token-hide": "Hide",
+  "access-token-reset": "Reset",
+  "access-token-specific-tags": "Specific tags",
+  "access-token-add-tag": "Add tag",
+  "access-token-select-required": "Select at least one tag, or choose all tags.",
+  "access-token-custom-secret": "Custom token secret (optional)",
+  "access-token-custom-help": "Leave blank for a strong random secret. Custom secrets need 16+ letters, numbers, _ or -; blk_ is added automatically.",
+  "access-token-custom-invalid": "Use 16–256 letters, numbers, _ or - excluding the blk_ prefix.",
+  "access-token-secret-conflict": "This secret is already in use. Choose another.",
+  "access-token-tag-load-error": "Could not load tags; you can still add tags manually."
 }

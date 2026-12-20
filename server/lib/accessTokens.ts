@@ -70,7 +70,7 @@ export function managedCredential(req: { headers?: { authorization?: string }; q
 }
 
 export async function authenticateAccessToken(token: string) {
-  if (!/^blk_[0-9a-f]{64}$/.test(token)) return null;
+  if (!/^blk_[A-Za-z0-9_-]{16,256}$/.test(token)) return null;
   const record = await prisma.accessToken.findUnique({
     where: { tokenHash: hashAccessToken(token) },
     include: { user: { select: { name: true, role: true } } },

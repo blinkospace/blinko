@@ -414,3 +414,21 @@ test('MCP discovery and dispatch follow permission edits within an existing sess
     await client.close();
   }
 });
+
+
+test('custom secrets normalize, authenticate and never persist plaintext', async () => {
+  const result = await issue({ customSecret: 'Custom_secret-12345678' });
+  expect(result.token).toBe('blk_Custom_secret-12345678');
+  const row = tokens.get(result.id);
+  expect(row.tokenHash).not.toBe(result.token);
+  expect(row.customSecret).toBeUndefined();
+  expect(row.token).toBeUndefined();
+  expect((await (await asToken(result.token)).tags.list()).length).toBeGreaterThan(0);
+});
+test('custom secret rejects weak, invalid and duplicate values', async () => {
+  for (const customSecret of ['short', 'blk_short', 'spaces are forbidden', 'a'.repeat(257)]) {
+    await expect(issue({ customSecret })).rejects.toBeDefined();
+  }
+  await issue({ customSecret: 'unique_secret_12345678' });
+  await expect(issue({ customSecret: 'blk_unique_secret_12345678' })).rejects.toMatchObject({ code: 'CONFLICT' });
+});

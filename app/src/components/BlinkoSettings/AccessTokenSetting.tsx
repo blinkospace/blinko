@@ -3,6 +3,7 @@ import { Button, Card, CardBody, Chip, Switch } from '@heroui/react';
 import { useTranslation } from 'react-i18next';
 import type { RouterOutput } from '../../../../server/routerTrpc/_app';
 import { api } from '@/lib/trpc';
+import { MasterTokenCard } from './MasterTokenCard';
 import { AccessTokenDialogs } from './AccessTokenDialogs';
 
 export type TokenItem = RouterOutput['accessTokens']['list'][number];
@@ -33,8 +34,8 @@ export function AccessTokenSetting() {
       } catch {
         setError(t('access-token-load-error'));
       }
-    } catch {
-      setError(t('access-token-save-error'));
+    } catch (error) {
+      setError(t((error as Error).message === 'access-token-secret-conflict' ? 'access-token-secret-conflict' : 'access-token-save-error'));
     } finally {
       setBusy(false);
     }
@@ -54,6 +55,7 @@ export function AccessTokenSetting() {
 
   return (
     <section className="flex flex-col gap-4">
+      <MasterTokenCard />
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold">{t('access-token-title')}</h1>
