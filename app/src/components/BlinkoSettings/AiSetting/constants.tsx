@@ -165,6 +165,6 @@ export const PROVIDER_TEMPLATES = [
     website: 'https://martllm.com',
     docs: 'https://martllm.com/docs',
     icon: 'martllm',
-    description: 'OpenAI-compatible gateway - DeepSeek, Claude, GPT, Qwen, Kimi and other chat models with one API key'
+    description: 'OpenAI-compatible gateway - DeepSeek, GLM, Qwen, Kimi and other chat models with one API key'
   }
 ];

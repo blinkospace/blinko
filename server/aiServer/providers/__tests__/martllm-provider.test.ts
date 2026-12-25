@@ -70,7 +70,7 @@ describe('MartLLM LLM Provider', () => {
     await provider.getLanguageModel({
       provider: 'martllm',
       apiKey: 'test-api-key',
-      modelKey: 'anthropic/claude-sonnet-4.6'
+      modelKey: 'z-ai/glm-5.3'
     });
 
     expect(mockCreateOpenAI).toHaveBeenCalledWith(
@@ -87,7 +87,7 @@ describe('MartLLM LLM Provider', () => {
     await provider.getLanguageModel({
       provider: 'MartLLM',
       apiKey: 'test-api-key',
-      modelKey: 'openai/gpt-5-mini'
+      modelKey: 'moonshotai/kimi-k2.6'
     });
 
     expect(mockCreateOpenAI).toHaveBeenCalledWith(
