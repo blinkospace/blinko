@@ -6,7 +6,8 @@ import { RootStore } from '@/store';
 import { BlinkoStore } from '@/store/blinkoStore';
 import { AiStore } from '@/store/aiStore';
 import { observer } from 'mobx-react-lite';
-import { _ } from '@/lib/lodash';
+import { createGlobalSearch } from '@/lib/globalSearch';
+import { PromisePageState } from '@/store/standard/PromiseState';
 import { cn } from '@/lib/utils';
 import { Note, ResourceType, Tag } from '@shared/lib/types';
 import { ScrollArea } from '../Common/ScrollArea';
@@ -20,6 +21,13 @@ import { useLocation, useSearchParams, useNavigate } from 'react-router-dom';
 import { getBlinkoEndpoint } from '@/lib/blinkoEndpoint';
 import { downloadFromLink } from '@/lib/tauriHelper';
 import { clearSearchState, getSearchWithClearedFilters } from '@/lib/searchFilters';
+
+const emptyResults = () => ({
+  notes: [] as Note[],
+  resources: [] as ResourceType[],
+  settings: [] as typeof allSettings,
+  tags: [] as Tag[],
+});
 
 interface GlobalSearchProps {
   isOpen: boolean;
@@ -86,30 +94,15 @@ export const GlobalSearch = observer(({ isOpen, onOpenChange }: GlobalSearchProp
     searchQuery: '',
     isAiQuestion: false,
     isSearching: false,
-    searchResults: {
-      notes: [] as Note[],
-      resources: [] as ResourceType[],
-      settings: [] as any[],
-      tags: [] as Tag[],
-    },
+    searchResults: emptyResults(),
 
     // Methods
     setSearchQuery(value: string) {
       this.searchQuery = value;
+      this.isAiQuestion = value.startsWith('@');
+      search.update(value);
 
-      // Auto-detect @AI syntax
-      if (value.startsWith('@') && !this.isAiQuestion) {
-        this.isAiQuestion = true;
-      } else if (!value.startsWith('@')) {
-        this.isAiQuestion = false;
-      }
-
-      // Trigger search with loading state
-      if (value) {
-        this.isSearching = true;
-        debouncedSearch.current(value);
-      } else if (!value) {
-        this.searchResults = { notes: [], resources: [], settings: [], tags: [] };
+      if (!value) {
         clearSearchState(blinkoStore);
         clearSearchFiltersFromUrl();
         blinkoStore.noteList.resetAndCall({ page: 1, size: 20 });
@@ -124,8 +117,7 @@ export const GlobalSearch = observer(({ isOpen, onOpenChange }: GlobalSearchProp
     },
 
     toggleAiQuestion() {
-      this.isAiQuestion = !this.isAiQuestion;
-      this.searchQuery = this.isAiQuestion ? '@' + this.searchQuery.replace('#', '') : this.searchQuery.replace('@', '');
+      this.setSearchQuery(this.isAiQuestion ? this.searchQuery.replace('@', '') : '@' + this.searchQuery.replace('#', ''));
       if (searchInputRef.current) {
         searchInputRef.current.focus();
       }
@@ -156,63 +148,38 @@ export const GlobalSearch = observer(({ isOpen, onOpenChange }: GlobalSearchProp
     blinkoStore.noteListFilterConfig.isUseAiQuery = store.isAiQuestion;
   }, [store.isAiQuestion]);
 
-  // Create debounced search function - properly update search results after typing stops
-  const debouncedSearch = useRef(
-    _.debounce(async (query) => {
-      if (!query) {
-        store.searchResults = { notes: [], resources: [], settings: [], tags: [] };
-        store.isSearching = false;
-        return;
-      }
-      // 1. Store the search query in the store
+  const search = React.useMemo(() => createGlobalSearch(
+    store,
+    emptyResults,
+    async (query) => {
       blinkoStore.searchText = query;
       blinkoStore.globalSearchTerm = query;
+      blinkoStore.noteListFilterConfig.isUseAiQuery = query.trim().startsWith('@');
 
-      try {
-        // Ensure AI retrieval flag is in sync for this call
-        // Detect "@" prefix proactively to avoid timing issues with the effect
-        const isAiQuery = query.trim().startsWith('@') || store.isAiQuestion;
-        blinkoStore.noteListFilterConfig.isUseAiQuery = isAiQuery;
+      // Shared pages can skip overlapping calls or write stale data before
+      // the popup sees the response. Reuse their loaders with per-query state.
+      const noteList = new PromisePageState({ function: blinkoStore.noteList.function });
+      const resourceList = new PromisePageState({ function: blinkoStore.resourceList.function });
+      const [notes, resources] = await Promise.all([
+        noteList.resetAndCall({ page: 1, size: 20, type: -1, isArchived: null }),
+        resourceList.resetAndCall({ page: 1, size: 20, searchText: query.replace(/^[@#]/, ''), folder: undefined }),
+      ]);
 
-        // 2. Search for notes using the API
-        // Set search text in the store and call the API through the store
-        blinkoStore.searchText = query;
-        // type: -1 means search all types (Memo, Note, Todo)
-        // isArchived: null means search both archived and non-archived
-        const notes = await blinkoStore.noteList.resetAndCall({ page: 1, size: 20, type: -1, isArchived: null });
-        // await blinkoStore.blinkoList.resetAndCall({ page: 1, size: 20 });
-        // 3. Search for resources using the API
-        const resources = await blinkoStore.resourceList.resetAndCall({
-          page: 1,
-          size: 20,
-          // Strip leading @/# so regular resource search still works with prefixes
-          searchText: query.replace(/^[@#]/, ''),
-          folder: undefined,
-        });
+      const term = query.toLowerCase();
+      return {
+        notes: notes || [],
+        resources: (resources || []).filter(r => r.name !== '.folder'),
+        settings: allSettings
+          .filter(setting => setting.key !== 'all')
+          .filter(setting => setting.title.toLowerCase().includes(term) || setting.keywords?.some(kw => kw.toLowerCase().includes(term)))
+          .slice(0, 5),
+        tags: [],
+      };
+    },
+    () => { blinkoStore.forceQuery++; },
+  ), [store, blinkoStore]);
 
-        // 4. Search settings using the imported allSettings array
-        // Filter settings that match the search query
-        const matchingSettings = allSettings
-          .filter((setting) => setting.title.toLowerCase().includes(query.toLowerCase()) || setting.keywords?.some((kw) => kw.toLowerCase().includes(query.toLowerCase())))
-          .filter((setting) => setting.key !== 'all')
-          .slice(0, 5);
-
-        // 5. Update search results (filter out .folder placeholder files)
-        store.searchResults = {
-          notes: notes || [],
-          resources: (resources || []).filter(r => r.name !== '.folder'),
-          settings: matchingSettings,
-          tags: [],
-        };
-
-        blinkoStore.forceQuery++
-      } catch (error) {
-        console.error('Search error:', error);
-      } finally {
-        store.isSearching = false;
-      }
-    }, 300),
-  );
+  useEffect(() => () => search.update(''), [search]);
 
   // Key handling
   const handleKeyDown = (e: React.KeyboardEvent) => {
