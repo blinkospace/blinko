@@ -97,22 +97,53 @@ pub fn toggle_editor_window<R: tauri::Runtime>(app: AppHandle<R>) -> Result<(), 
     }
 }
 
+fn quicknote_size(
+    current: tauri::PhysicalSize<u32>,
+    scale_factor: f64,
+    height: f64,
+) -> tauri::LogicalSize<f64> {
+    let width = current.to_logical::<f64>(scale_factor).width;
+    tauri::LogicalSize::new(width, height.clamp(100.0, 600.0))
+}
+
 #[tauri::command]
 pub fn resize_quicknote_window<R: tauri::Runtime>(app: AppHandle<R>, height: f64) -> Result<(), String> {
     if let Some(window) = app.get_webview_window("quicknote") {
-        let width = 600.0;
-        // Limit max height to 600, min height to 100
-        let constrained_height = height.max(100.0).min(600.0);
-        
-        // Use Tauri 2 Size
-        let size = tauri::Size::Logical(tauri::LogicalSize::new(width, constrained_height));
+        let size = quicknote_size(
+            window.inner_size().map_err(|e| e.to_string())?,
+            window.scale_factor().map_err(|e| e.to_string())?,
+            height,
+        );
         window.set_size(size)
             .map_err(|e| format!("Failed to set size: {}", e))?;
-        
-        println!("Resized quicknote window to {}x{} (requested: {})", width, constrained_height, height);
+
+        println!(
+            "Resized quicknote window to {}x{} (requested: {})",
+            size.width, size.height, height
+        );
         Ok(())
     } else {
         Err("Quicknote window not found".to_string())
+    }
+}
+
+#[test]
+fn quicknote_keeps_user_width_when_content_changes_height() {
+    let config: serde_json::Value =
+        serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
+    let note = config["app"]["windows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|window| window["label"] == "quicknote")
+        .unwrap();
+    assert_eq!(note["resizable"], true);
+    assert_eq!(note["width"], 600);
+
+    let resized = tauri::PhysicalSize::new(1230, 300);
+    for (requested, expected) in [(80.0, 100.0), (215.0, 215.0), (700.0, 600.0)] {
+        let size = quicknote_size(resized, 1.5, requested);
+        assert_eq!(size, tauri::LogicalSize::new(820.0, expected));
     }
 }
 
