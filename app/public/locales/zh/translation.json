@@ -243,6 +243,7 @@
   "access-token": "访问令牌",
   "bucket": "桶",
   "region": "地区",
+  "bedrock-server-credentials": "请在服务器上配置 AWS 凭证和 BLINKO_BEDROCK_ENABLED=true。每次测试连接都会产生费用。",
   "access-key-secret": "访问密钥",
   "access-key-id": "访问密钥ID",
   "share-and-copy-link": "共享和复制链接",

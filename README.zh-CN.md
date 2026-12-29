@@ -54,6 +54,11 @@ Blinko 是一个AI驱动的卡片笔记项目，专为那些想要快速捕捉�
 - 支持自定义 API 地址
 - 支持 Azure OpenAI
 
+### Amazon Bedrock
+- 在服务器上设置 `BLINKO_BEDROCK_ENABLED=true` 和 AWS 凭证。临时凭证还需设置 `AWS_SESSION_TOKEN`。
+- 在「AI 提供商与模型」中选择 Amazon Bedrock，指定区域并填写模型 ID 或推理配置文件 ID。也可以从 AWS 获取模型列表。
+- 测试连接会调用模型并产生费用。详见 [Amazon Bedrock 配置指南](docs/amazon-bedrock.md)。
+
 ### Ollama
 - 支持本地部署
 - 默认地址：http://127.0.0.1:11434

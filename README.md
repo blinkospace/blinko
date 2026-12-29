@@ -57,6 +57,8 @@ Blinko is an AI-powered card note-taking project. Designed for individuals who w
 curl -s https://raw.githubusercontent.com/blinko-space/blinko/main/install.sh | bash
 ```
 
+For server-side Amazon Bedrock chat, see [Bedrock setup](docs/amazon-bedrock.md).
+
 ## 👨🏼‍💻Contribution
 Contributions are the heart of what makes the open-source community so dynamic, creative, and full of learning opportunities. Your involvement helps drive innovation and growth. We deeply value any contribution you make, and we're excited to have you as part of our community. Thank you for your support! 🙌
 

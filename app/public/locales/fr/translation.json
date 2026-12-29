@@ -243,6 +243,7 @@
   "access-token": "Jeton d'accès",
   "bucket": "Compartiment",
   "region": "Région",
+  "bedrock-server-credentials": "Configurez les identifiants AWS et BLINKO_BEDROCK_ENABLED=true sur le serveur. Chaque test de connexion est facturé.",
   "access-key-secret": "Clé secrète d'accès",
   "access-key-id": "Identifiant de clé d'accès",
   "share-and-copy-link": "Partager et copier le lien",

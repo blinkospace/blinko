@@ -247,6 +247,7 @@
   "access-token": "Токен доступу",
   "bucket": "Бакет",
   "region": "Регіон",
+  "bedrock-server-credentials": "Вкажіть облікові дані AWS і BLINKO_BEDROCK_ENABLED=true на сервері. За кожну перевірку підключення стягується плата.",
   "access-key-secret": "Секрет ключа доступу",
   "access-key-id": "ID ключа доступу",
   "copy-share-link": "Скопіювати посилання",

@@ -42,7 +42,7 @@ export default observer(function ModelDialogContent({ model }: ModelDialogConten
   const aiSettingStore = RootStore.Get(AiSettingStore);
   const [errors, setErrors] = useState<{ [key: string]: string }>({});
 
-  const [editingModel, setEditingModel] = useState<Partial<AiModel>>(() => {
+  const [draft, setEditingModel] = useState<Partial<AiModel>>(() => {
     if (model) {
       return { ...model };
     }
@@ -68,7 +68,21 @@ export default observer(function ModelDialogContent({ model }: ModelDialogConten
     };
   });
 
-  const selectedProvider = aiSettingStore.aiProviders.value?.find(p => p.id === editingModel.providerId);
+  const selectedProvider = aiSettingStore.aiProviders.value?.find(p => p.id === draft.providerId);
+  const isBedrock = selectedProvider?.provider === 'bedrock';
+  const editingModel = isBedrock ? {
+    ...draft,
+    capabilities: {
+      inference: true,
+      tools: Boolean(draft.capabilities?.tools),
+      image: Boolean(draft.capabilities?.image),
+      imageGeneration: false,
+      video: false,
+      audio: false,
+      embedding: false,
+      rerank: false
+    }
+  } : draft;
 
   const getProviderModels = (): ProviderModel[] => {
     if (!selectedProvider) return [];
@@ -92,7 +106,8 @@ export default observer(function ModelDialogContent({ model }: ModelDialogConten
 
     if (providerModel) {
       // Use provider model data, but enhance with template capabilities if available
-      const capabilities = defaultTemplate?.capabilities || aiSettingStore.inferModelCapabilities(modelKey);
+      const capabilities = isBedrock ? providerModel.capabilities :
+        defaultTemplate?.capabilities || aiSettingStore.inferModelCapabilities(modelKey);
       const config = defaultTemplate?.config || {};
 
       setEditingModel(prev => ({
@@ -277,7 +292,9 @@ export default observer(function ModelDialogContent({ model }: ModelDialogConten
               value.toLowerCase().includes(t.modelKey.toLowerCase())
             );
 
-            const capabilities = defaultTemplate?.capabilities || aiSettingStore.inferModelCapabilities(value);
+            const match = isBedrock && getProviderModels().find(m => m.id === value);
+            const capabilities = match ? match.capabilities :
+              defaultTemplate?.capabilities || aiSettingStore.inferModelCapabilities(value);
             const config = defaultTemplate?.config || {};
 
             setEditingModel(prev => ({
@@ -333,6 +350,7 @@ export default observer(function ModelDialogContent({ model }: ModelDialogConten
         </div>
         <div className="flex flex-wrap gap-2 p-4 bg-default-50 rounded-lg">
           {Object.entries(CAPABILITY_LABELS).map(([key, label]) => {
+            if (isBedrock && !['inference', 'tools', 'image'].includes(key)) return null;
             const isSelected = editingModel.capabilities?.[key as keyof ModelCapabilities] || false;
             return (
               <Chip
@@ -344,6 +362,7 @@ export default observer(function ModelDialogContent({ model }: ModelDialogConten
                 className={`cursor-pointer transition-all hover:scale-105 ${isSelected ? 'text-white' : 'hover:border-primary'
                   }`}
                 onClick={() => {
+                  if (isBedrock && key === 'inference') return;
                   setEditingModel(prev => ({
                     ...prev,
                     capabilities: {

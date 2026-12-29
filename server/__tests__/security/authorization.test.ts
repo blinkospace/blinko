@@ -93,6 +93,7 @@ const prisma: any = {
     }),
   },
   aiProviders: {
+    findUnique: async () => provider,
     update: updateProvider,
     create: updateProvider,
     delete: updateProvider,
@@ -294,6 +295,24 @@ describe("AI provider routes", () => {
       .createCaller(ctx(1, "superadmin"))
       .updateProvider({ id: 1, title: "Updated" });
     expect(updateProvider).toHaveBeenCalledTimes(1);
+  });
+  test("Bedrock keeps AWS secrets and endpoint overrides out of provider records", async () => {
+    const caller = aiRouter.createCaller(ctx(1, "superadmin"));
+    const input = {
+      provider: "bedrock",
+      title: "AWS",
+      config: { region: "us-west-2", sessionToken: "synthetic" },
+    };
+    await expect(caller.createProvider({ ...input, apiKey: "synthetic" })).rejects.toThrow(/server AWS credentials/);
+    await expect(caller.updateProvider({ ...input, id: 1, baseURL: "https://unrelated.example" })).rejects.toThrow(/regional endpoint/);
+    await caller.createProvider(input);
+    await caller.updateProvider({ ...input, id: 1 });
+    expect(updateProvider).toHaveBeenCalledTimes(2);
+    for (const [args] of updateProvider.mock.calls as any[]) {
+      expect(args.data).toMatchObject({ apiKey: "", baseURL: "" });
+      expect(args.data.config).toEqual({ region: "us-west-2", models: [] });
+    }
+    await expect(caller.createProvider({ ...input, config: { region: "us-east-1.example/" } })).rejects.toThrow(/region/);
   });
 });
 

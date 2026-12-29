@@ -19,6 +19,9 @@ export class AudioProvider extends BaseProvider {
     await this.initializeFetch();
 
     switch (config.provider.toLowerCase()) {
+      case 'bedrock':
+        throw new Error('The Bedrock provider supports chat models only');
+
       case 'openai':
         if (config.apiKey) {
           const openAIVoice = new OpenAIVoice({

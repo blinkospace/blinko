@@ -12,6 +12,7 @@ import { aiProviders, aiModels } from '@shared/lib/prismaZodType';
 import { fetchWithProxy } from '@server/lib/proxy';
 import { visibleProvider, visibleModel } from '../lib/providerVisibility';
 import { inferModelCapabilities } from '@shared/lib/modelTemplates';
+import { bedrockSettings, listBedrockModels } from '@server/aiServer/providers/Bedrock';
 
 export const aiRouter = router({
   embeddingUpsert: authProcedure
@@ -274,6 +275,11 @@ export const aiRouter = router({
           throw new Error('Provider not found');
         }
 
+        const bedrock = provider.provider.toLowerCase() === 'bedrock';
+        if (bedrock && (!capabilities.inference || capabilities.embedding || capabilities.audio)) {
+          throw new Error('The Bedrock provider supports chat models only');
+        }
+
         // Create temporary model configuration for testing
         const tempModelConfig = {
           provider: provider.provider,
@@ -297,6 +303,7 @@ export const aiRouter = router({
               apiKey: provider.apiKey,
               baseURL: provider.baseURL,
               modelKey,
+              region: (provider.config as any)?.region,
               apiVersion: (provider.config as any)?.apiVersion
             });
 
@@ -304,10 +311,13 @@ export const aiRouter = router({
             const { generateText } = await import('ai');
             const result = await generateText({
               model: languageModel,
+              ...(bedrock && { maxTokens: 64, maxRetries: 0 }),
               prompt: 'Say "Hello" to test connection'
             });
+            if (bedrock && !result.text.trim()) throw new Error('Bedrock returned no text');
             testResults.inference = { success: true, response: result.text };
           } catch (error) {
+            if (bedrock) throw error;
             testResults.inference = { success: false, error: error.message };
           }
         }
@@ -371,7 +381,9 @@ export const aiRouter = router({
     }))
     .mutation(async ({ input }) => {
       return await prisma.aiProviders.create({
-        data: input,
+        data: input.provider.toLowerCase() === 'bedrock'
+          ? { ...input, ...bedrockSettings(input) }
+          : input,
         include: { models: true }
       });
     }),
@@ -388,6 +400,11 @@ export const aiRouter = router({
     }))
     .mutation(async ({ input }) => {
       const { id, ...data } = input;
+      const current = await prisma.aiProviders.findUnique({ where: { id } });
+      if ((data.provider ?? current?.provider)?.toLowerCase() === 'bedrock') {
+        const previous = current?.provider.toLowerCase() === 'bedrock' ? current.config : null;
+        Object.assign(data, bedrockSettings(data, previous));
+      }
       return await prisma.aiProviders.update({
         where: { id },
         data,
@@ -609,6 +626,11 @@ export const aiRouter = router({
 
       try {
         switch (provider.provider.toLowerCase()) {
+          case 'bedrock': {
+            modelList = await listBedrockModels((provider.config as any)?.region, proxiedFetch);
+            break;
+          }
+
           case 'ollama': {
             const endpoint = provider.baseURL || 'http://127.0.0.1:11434';
             const response = await proxiedFetch(`${endpoint}/api/tags`);

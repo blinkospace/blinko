@@ -19,6 +19,9 @@ export class EmbeddingProvider extends BaseProvider {
     await this.initializeFetch();
 
     switch (config.provider.toLowerCase()) {
+      case 'bedrock':
+        throw new Error('The Bedrock provider supports chat models only');
+
       case 'openai':
         return createOpenAI({
           apiKey: config.apiKey,

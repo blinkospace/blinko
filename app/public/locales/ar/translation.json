@@ -614,6 +614,7 @@
   "refresh": "تحديث",
   "refresh-model-list": "الحصول على قائمة النماذج",
   "region": "المنطقة",
+  "bedrock-server-credentials": "اضبط بيانات اعتماد AWS وBLINKO_BEDROCK_ENABLED=true على الخادم. تُحتسب رسوم على كل اختبار اتصال.",
   "reject": "رفض",
   "related-notes": "ملاحظات ذات صلة",
   "remove": "إزالة",

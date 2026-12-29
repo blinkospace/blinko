@@ -614,6 +614,7 @@
   "refresh": "更新",
   "refresh-model-list": "獲取模型列表",
   "region": "地区",
+  "bedrock-server-credentials": "請在伺服器上設定 AWS 憑證和 BLINKO_BEDROCK_ENABLED=true。每次測試連線都會產生費用。",
   "reject": "拒绝",
   "related-notes": "相關筆記",
   "remove": "移除",

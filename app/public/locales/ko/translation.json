@@ -605,6 +605,7 @@
   "refresh": "새로고침",
   "refresh-model-list": "모델 목록 새로고침",
   "region": "리전 (Region)",
+  "bedrock-server-credentials": "서버에서 AWS 자격 증명과 BLINKO_BEDROCK_ENABLED=true를 설정하세요. 연결을 테스트할 때마다 요금이 부과됩니다.",
   "reject": "거절",
   "related-notes": "관련 노트",
   "remove": "제거",
