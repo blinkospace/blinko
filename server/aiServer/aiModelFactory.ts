@@ -277,6 +277,7 @@ export class AiModelFactory {
       apiKey: mainModel.provider.apiKey,
       baseURL: mainModel.provider.baseURL,
       modelKey: mainModel.modelKey,
+      region: (mainModel.provider.config as any)?.region,
       apiVersion: (mainModel.provider.config as any)?.apiVersion
     };
 

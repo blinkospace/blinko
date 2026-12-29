@@ -247,6 +247,7 @@
   "access-token": "アクセストークン",
   "bucket": "バケット",
   "region": "リージョン",
+  "bedrock-server-credentials": "サーバーに AWS 認証情報と BLINKO_BEDROCK_ENABLED=true を設定してください。接続テストごとに料金が発生します。",
   "access-key-secret": "アクセスキーシークレット",
   "access-key-id": "アクセスキーID",
   "copy-share-link": "共有リンクをコピー",

@@ -1,6 +1,7 @@
 import {
   OpenAI,
   Anthropic,
+  Bedrock,
   Microsoft,
   Google,
   Ollama,
@@ -33,6 +34,7 @@ interface ProviderIconProps {
 const PROVIDER_ICONS: Record<string, React.ComponentType<any>> = {
   openai: OpenAI,
   anthropic: Anthropic,
+  bedrock: Bedrock.Color,
   azure: Microsoft.Color,
   azureopenai: Microsoft.Color,
   google: Google.Color,

@@ -614,6 +614,7 @@
 	"refresh": "Yenile",
 	"refresh-model-list": "Model listesi alın",
 	"region": "Bölge",
+	"bedrock-server-credentials": "Sunucuda AWS kimlik bilgilerini ve BLINKO_BEDROCK_ENABLED=true değerini ayarlayın. Her bağlantı testi ücretlidir.",
 	"reject": "Reddet",
 	"related-notes": "İlgili notlar",
 	"remove": "Kaldır",

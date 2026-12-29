@@ -8,6 +8,7 @@ import { createOpenRouter } from '@openrouter/ai-sdk-provider';
 import { createXai } from '@ai-sdk/xai';
 import { createAzure } from '@ai-sdk/azure';
 import { BaseProvider } from './BaseProvider';
+import { bedrockLanguageModel } from './Bedrock';
 
 interface LLMConfig {
   provider: string;
@@ -15,12 +16,16 @@ interface LLMConfig {
   baseURL?: any;
   modelKey: string;
   apiVersion?: any;
+  region?: string;
 }
 
 export class LLMProvider extends BaseProvider {
   async getLanguageModel(config: LLMConfig): Promise<LanguageModelV1> {
     await this.ensureInitialized();
     switch (config.provider.toLowerCase()) {
+      case 'bedrock':
+        return bedrockLanguageModel(config.modelKey, config.region, this.proxiedFetch);
+
       case 'openai':
         return createOpenAI({
           apiKey: config.apiKey,

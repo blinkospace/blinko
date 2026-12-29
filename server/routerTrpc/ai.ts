@@ -12,6 +12,15 @@ import { aiProviders, aiModels } from '@shared/lib/prismaZodType';
 import { fetchWithProxy } from '@server/lib/proxy';
 import { visibleProvider, visibleModel } from '../lib/providerVisibility';
 import { inferModelCapabilities } from '@shared/lib/modelTemplates';
+import { bedrockSettings, listBedrockModels, validateBedrockModel } from '@server/aiServer/providers/Bedrock';
+
+async function validateImportedModels(providerId: number, models: { id: string; capabilities?: Record<string, boolean | undefined> }[]) {
+  const provider = await prisma.aiProviders.findUnique({ where: { id: providerId } });
+  if (provider?.provider.toLowerCase() === 'bedrock') {
+    // Reject the entire selection before writing the first row.
+    for (const model of models) validateBedrockModel(model.id, model.capabilities);
+  }
+}
 
 export const aiRouter = router({
   embeddingUpsert: authProcedure
@@ -274,6 +283,9 @@ export const aiRouter = router({
           throw new Error('Provider not found');
         }
 
+        const bedrock = provider.provider.toLowerCase() === 'bedrock';
+        if (bedrock) validateBedrockModel(modelKey, capabilities);
+
         // Create temporary model configuration for testing
         const tempModelConfig = {
           provider: provider.provider,
@@ -297,6 +309,7 @@ export const aiRouter = router({
               apiKey: provider.apiKey,
               baseURL: provider.baseURL,
               modelKey,
+              region: (provider.config as any)?.region,
               apiVersion: (provider.config as any)?.apiVersion
             });
 
@@ -304,10 +317,13 @@ export const aiRouter = router({
             const { generateText } = await import('ai');
             const result = await generateText({
               model: languageModel,
+              ...(bedrock && { maxTokens: 64, maxRetries: 0 }),
               prompt: 'Say "Hello" to test connection'
             });
+            if (bedrock && !result.text.trim()) throw new Error('Bedrock returned no text');
             testResults.inference = { success: true, response: result.text };
           } catch (error) {
+            if (bedrock) throw error;
             testResults.inference = { success: false, error: error.message };
           }
         }
@@ -371,7 +387,9 @@ export const aiRouter = router({
     }))
     .mutation(async ({ input }) => {
       return await prisma.aiProviders.create({
-        data: input,
+        data: input.provider.toLowerCase() === 'bedrock'
+          ? { ...input, ...bedrockSettings(input) }
+          : input,
         include: { models: true }
       });
     }),
@@ -388,6 +406,11 @@ export const aiRouter = router({
     }))
     .mutation(async ({ input }) => {
       const { id, ...data } = input;
+      const current = await prisma.aiProviders.findUnique({ where: { id } });
+      if ((data.provider ?? current?.provider)?.toLowerCase() === 'bedrock') {
+        const previous = current?.provider.toLowerCase() === 'bedrock' ? current.config : null;
+        Object.assign(data, bedrockSettings(data, previous));
+      }
       return await prisma.aiProviders.update({
         where: { id },
         data,
@@ -454,6 +477,7 @@ export const aiRouter = router({
       sortOrder: z.number().default(0)
     }))
     .mutation(async ({ input }) => {
+      await validateImportedModels(input.providerId, [{ id: input.modelKey, capabilities: input.capabilities }]);
       return await prisma.aiModels.create({
         data: input,
         include: { provider: true }
@@ -480,6 +504,12 @@ export const aiRouter = router({
     }))
     .mutation(async ({ input }) => {
       const { id, ...data } = input;
+      const current = await prisma.aiModels.findUnique({ where: { id }, include: { provider: true } });
+      if (current?.provider.provider.toLowerCase() === 'bedrock') {
+        const capabilities = { ...(current.capabilities as Record<string, boolean>), ...data.capabilities };
+        validateBedrockModel(data.modelKey ?? current.modelKey, capabilities);
+        if (data.capabilities) data.capabilities = capabilities;
+      }
       return await prisma.aiModels.update({
         where: { id },
         data,
@@ -518,6 +548,7 @@ export const aiRouter = router({
     }))
     .mutation(async ({ input }) => {
       const { providerId, models } = input;
+      await validateImportedModels(providerId, models);
 
       const createdModels: aiModels[] = [];
       for (const model of models) {
@@ -558,6 +589,7 @@ export const aiRouter = router({
     }))
     .mutation(async ({ input }) => {
       const { providerId, selectedModels } = input;
+      await validateImportedModels(providerId, selectedModels);
 
       const createdModels: aiModels[] = [];
       for (const model of selectedModels) {
@@ -609,6 +641,19 @@ export const aiRouter = router({
 
       try {
         switch (provider.provider.toLowerCase()) {
+          case 'bedrock': {
+            const region = (provider.config as any)?.region;
+            modelList = await listBedrockModels(region, proxiedFetch);
+            // A long catalog request must never restore a previous region
+            // or attach Bedrock entries to a different provider.
+            const saved = await prisma.aiProviders.updateMany({
+              where: { id: providerId, provider: provider.provider, updatedAt: provider.updatedAt },
+              data: { config: { region, models: modelList } }
+            });
+            if (!saved.count) throw new TRPCError({ code: 'CONFLICT', message: 'Provider changed. Refresh models again.' });
+            return modelList;
+          }
+
           case 'ollama': {
             const endpoint = provider.baseURL || 'http://127.0.0.1:11434';
             const response = await proxiedFetch(`${endpoint}/api/tags`);
@@ -735,6 +780,7 @@ export const aiRouter = router({
 
         return modelList;
       } catch (error: any) {
+        if (error instanceof TRPCError) throw error;
         console.error('Error fetching provider models:', error);
         throw new TRPCError({
           code: 'INTERNAL_SERVER_ERROR',

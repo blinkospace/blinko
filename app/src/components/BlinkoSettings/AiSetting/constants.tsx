@@ -58,6 +58,16 @@ export const PROVIDER_TEMPLATES = [
     description: 'Claude 3.5 Sonnet, Claude 3 Opus and other Claude models'
   },
   {
+    value: 'bedrock',
+    label: 'Amazon Bedrock',
+    defaultName: 'Amazon Bedrock',
+    defaultBaseURL: '',
+    website: 'https://aws.amazon.com/bedrock/',
+    docs: 'https://docs.aws.amazon.com/bedrock/latest/userguide/conversation-inference.html',
+    icon: 'bedrock',
+    description: 'Bedrock Runtime chat using AWS credentials on the Blinko server'
+  },
+  {
     value: 'azure',
     label: 'Azure OpenAI',
     defaultName: 'Azure OpenAI',

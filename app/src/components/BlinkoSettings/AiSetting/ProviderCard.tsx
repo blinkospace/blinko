@@ -126,6 +126,9 @@ export default observer(function ProviderCard({ provider }: ProviderCardProps) {
             </div>
             <div className="flex-1 min-w-0">
               <h3 className="text-lg font-bold truncate">{provider.title}</h3>
+              {provider.provider === 'bedrock' && (
+                <p className="text-tiny text-gray-400 truncate">{provider.config?.region}</p>
+              )}
               {provider.baseURL && (
                 <p className="text-tiny text-gray-400 truncate">{provider.baseURL}</p>
               )}

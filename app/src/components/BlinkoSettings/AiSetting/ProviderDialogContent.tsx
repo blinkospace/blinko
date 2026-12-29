@@ -86,7 +86,8 @@ export default observer(function ProviderDialogContent({ provider }: ProviderDia
           ...prev,
           provider: template.value,
           title: template.defaultName,
-          baseURL: template.defaultBaseURL
+          baseURL: template.defaultBaseURL,
+          ...(template.value === 'bedrock' && { apiKey: '', config: { region: 'us-east-1' } })
         }));
       }
     }
@@ -183,25 +184,39 @@ export default observer(function ProviderDialogContent({ provider }: ProviderDia
           }}
         />
 
-        <Input
-          label={t('base-url')}
-          placeholder={t('enter-api-base-url')}
-          value={editingProvider.baseURL || ''}
-          onValueChange={(value) => {
-            setEditingProvider(prev => ({ ...prev, baseURL: value }));
-          }}
-        />
+        {selectedTemplate === 'bedrock' ? (
+          <Input
+            label={t('region')}
+            placeholder="us-east-1"
+            description={t('bedrock-server-credentials')}
+            value={editingProvider.config?.region || ''}
+            onValueChange={(region) => {
+              setEditingProvider(prev => ({ ...prev, config: { region } }));
+            }}
+          />
+        ) : (
+          <>
+            <Input
+              label={t('base-url')}
+              placeholder={t('enter-api-base-url')}
+              value={editingProvider.baseURL || ''}
+              onValueChange={(value) => {
+                setEditingProvider(prev => ({ ...prev, baseURL: value }));
+              }}
+            />
 
-        <Input
-          label={t('api-key')}
-          placeholder={t('enter-api-key')}
-          type="password"
-          value={editingProvider.apiKey || ''}
-          onValueChange={(value) => {
-            setEditingProvider(prev => ({ ...prev, apiKey: value }));
-          }}
-          endContent={<Copy size={20} content={editingProvider.apiKey ?? ''} />}
-        />
+            <Input
+              label={t('api-key')}
+              placeholder={t('enter-api-key')}
+              type="password"
+              value={editingProvider.apiKey || ''}
+              onValueChange={(value) => {
+                setEditingProvider(prev => ({ ...prev, apiKey: value }));
+              }}
+              endContent={<Copy size={20} content={editingProvider.apiKey ?? ''} />}
+            />
+          </>
+        )}
 
         {(editingProvider.provider === 'azure' || editingProvider.provider === 'azureopenai') && (
           <Input

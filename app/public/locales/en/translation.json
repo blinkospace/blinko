@@ -247,6 +247,7 @@
   "access-token": "Access Token",
   "bucket": "Bucket",
   "region": "Region",
+  "bedrock-server-credentials": "Set AWS credentials and BLINKO_BEDROCK_ENABLED=true on the server. Each connection test incurs a charge.",
   "access-key-secret": "Access key secret",
   "access-key-id": "Access key ID",
   "copy-share-link": "Copy share link",

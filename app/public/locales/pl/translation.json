@@ -614,6 +614,7 @@
   "refresh": "Odświeżać",
   "refresh-model-list": "Pobierz listę modeli",
   "region": "Region",
+  "bedrock-server-credentials": "Ustaw poświadczenia AWS i BLINKO_BEDROCK_ENABLED=true na serwerze. Każdy test połączenia jest płatny.",
   "reject": "Odrzuć",
   "related-notes": "Powiązane notatki",
   "remove": "Usuń",

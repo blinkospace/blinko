@@ -612,6 +612,7 @@
   "refresh": "განახლება",
   "refresh-model-list": "მოდელის სიაში წვდომო.",
   "region": "რეგიონი",
+  "bedrock-server-credentials": "სერვერზე მიუთითეთ AWS-ის ავტორიზაციის მონაცემები და BLINKO_BEDROCK_ENABLED=true. კავშირის ყოველი შემოწმება ფასიანია.",
   "reject": "უარყოფა",
   "related-notes": "Related notes",
   "remove": "წაშლა",

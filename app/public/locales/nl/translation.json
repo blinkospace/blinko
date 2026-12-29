@@ -605,6 +605,7 @@
   "refresh": "Vernieuwen",
   "refresh-model-list": "Model lijst ophalen",
   "region": "Regio",
+  "bedrock-server-credentials": "Stel AWS-inloggegevens en BLINKO_BEDROCK_ENABLED=true in op de server. Elke verbindingstest kost geld.",
   "reject": "Weigeren",
   "related-notes": "Gerelateerde notities",
   "remove": "Verwijderen",

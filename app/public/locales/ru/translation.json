@@ -614,6 +614,7 @@
   "refresh": "Обновить",
   "refresh-model-list": "Получить список моделей",
   "region": "Регион",
+  "bedrock-server-credentials": "Укажите учётные данные AWS и BLINKO_BEDROCK_ENABLED=true на сервере. За каждую проверку подключения взимается плата.",
   "reject": "Отклонить",
   "related-notes": "Связанные заметки",
   "remove": "Удалять",

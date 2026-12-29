@@ -614,6 +614,7 @@
   "refresh": "Atualizar",
   "refresh-model-list": "Obter lista de modelos",
   "region": "Região",
+  "bedrock-server-credentials": "Configure as credenciais da AWS e BLINKO_BEDROCK_ENABLED=true no servidor. Cada teste de conexão gera uma cobrança.",
   "reject": "Rejeitar",
   "related-notes": "Notas relacionadas",
   "remove": "Remover",

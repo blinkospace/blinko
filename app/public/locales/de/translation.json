@@ -614,6 +614,7 @@
   "refresh": "Aktualisieren",
   "refresh-model-list": "Modellliste abrufen",
   "region": "Region",
+  "bedrock-server-credentials": "Richte AWS-Zugangsdaten und BLINKO_BEDROCK_ENABLED=true auf dem Server ein. Jeder Verbindungstest ist kostenpflichtig.",
   "reject": "Ablehnen",
   "related-notes": "Verwandte Notizen",
   "remove": "Entfernen",
