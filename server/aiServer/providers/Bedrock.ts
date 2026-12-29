@@ -1,8 +1,9 @@
 import { createAmazonBedrock } from '@ai-sdk/amazon-bedrock';
-import type { LanguageModelV1StreamPart } from '@ai-sdk/provider';
+import type { LanguageModelV1CallOptions, LanguageModelV1StreamPart } from '@ai-sdk/provider';
 import { wrapLanguageModel } from 'ai';
 import { AwsClient } from 'aws4fetch';
 import { inferModelCapabilities } from '@shared/lib/modelTemplates';
+import { answerText, checkedBedrockResponse, validateToolBatch } from './bedrock-response';
 
 function validateRegion(region: unknown): asserts region is string {
   if (typeof region !== 'string' || !/^[a-z]{2}(?:-[a-z]+)+-\d+$/.test(region)) {
@@ -28,25 +29,49 @@ function credentials(region: string | undefined) {
     throw new Error('The server operator must set BLINKO_BEDROCK_ENABLED=true to enable Bedrock');
   }
   const { AWS_ACCESS_KEY_ID: accessKeyId, AWS_SECRET_ACCESS_KEY: secretAccessKey, AWS_SESSION_TOKEN: sessionToken } = process.env;
-  if (!accessKeyId || !secretAccessKey) {
+  if (!accessKeyId || !secretAccessKey || /[^!-~]/.test(accessKeyId + secretAccessKey)) {
     throw new Error('Configure AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY on the server');
   }
+  if (accessKeyId.startsWith('ASIA') && !sessionToken?.trim()) {
+    throw new Error('Temporary AWS credentials require AWS_SESSION_TOKEN');
+  }
+  if (sessionToken && /[^!-~]/.test(sessionToken)) throw new Error('Invalid AWS_SESSION_TOKEN');
   return { region, accessKeyId, secretAccessKey, sessionToken };
 }
 
+export function validateBedrockModel(modelId: string, capabilities?: Record<string, boolean | undefined>) {
+  if (!modelId.trim() || ['.', '..'].includes(modelId.trim())) {
+    throw new Error('Enter a Bedrock model or inference profile ID');
+  }
+  if (capabilities && (capabilities.inference !== true ||
+    ['embedding', 'rerank', 'imageGeneration', 'video', 'audio'].some(key => capabilities[key]))) {
+    throw new Error('The Bedrock provider supports chat models only');
+  }
+}
+
 export function bedrockLanguageModel(modelId: string, region: string | undefined, request: typeof fetch = fetch) {
-  if (!modelId.trim()) throw new Error('Enter a Bedrock model or inference profile ID');
+  validateBedrockModel(modelId);
   const model = createAmazonBedrock({
     ...credentials(region),
-    fetch: ((url: RequestInfo | URL, options?: RequestInit) =>
-      request(url, { ...options, redirect: 'error' })) as typeof fetch
+    fetch: (async (url: RequestInfo | URL, options?: RequestInit) => {
+      const response = await request(url, { ...options, redirect: 'error' });
+      const endpoint = url instanceof Request ? url.url : String(url);
+      return checkedBedrockResponse(response, endpoint.endsWith('/converse-stream'));
+    }) as typeof fetch
   }).languageModel(modelId.trim());
   return wrapLanguageModel({
     model,
     middleware: {
-      async wrapStream({ doStream }) {
+      async wrapGenerate({ doGenerate, params }) {
+        const result = await doGenerate();
+        validateToolBatch(result.toolCalls ?? [], params.mode);
+        const text = answerText(modelId.trim())(result.text ?? '', true);
+        if (!text.trim() && !result.toolCalls?.length) throw new Error('Bedrock returned no answer');
+        return { ...result, text };
+      },
+      async wrapStream({ doStream, params }) {
         const result = await doStream();
-        return { ...result, stream: result.stream.pipeThrough(completeBedrockTurn()) };
+        return { ...result, stream: result.stream.pipeThrough(completeBedrockTurn(params.mode, modelId.trim())) };
       }
     }
   });
@@ -54,11 +79,19 @@ export function bedrockLanguageModel(modelId: string, region: string | undefined
 
 // The AI SDK emits a finish part even on EOF. Missing messageStop leaves
 // the reason unknown and missing metadata leaves the token counts as NaN.
-export function completeBedrockTurn() {
-  const calls: LanguageModelV1StreamPart[] = [];
+export function completeBedrockTurn(mode: LanguageModelV1CallOptions['mode'], modelId: string) {
+  const calls: Extract<LanguageModelV1StreamPart, { type: 'tool-call' }>[] = [];
+  const answer = answerText(modelId);
+  let hasText = false;
   return new TransformStream<LanguageModelV1StreamPart, LanguageModelV1StreamPart>({
     transform(part, controller) {
       if (part.type === 'error') throw part.error;
+      if (part.type === 'text-delta') {
+        const textDelta = answer(part.textDelta);
+        hasText ||= !!textDelta.trim();
+        if (textDelta) controller.enqueue({ type: 'text-delta', textDelta });
+        return;
+      }
       if (part.type === 'tool-call') {
         calls.push(part);
         return;
@@ -71,6 +104,10 @@ export function completeBedrockTurn() {
         if ((part.finishReason === 'tool-calls') !== (calls.length > 0)) {
           throw new Error('Incomplete Bedrock tool call');
         }
+        validateToolBatch(calls, mode);
+        const textDelta = answer('', true);
+        if (textDelta) controller.enqueue({ type: 'text-delta', textDelta });
+        if (!hasText && !textDelta.trim() && !calls.length) throw new Error('Bedrock returned no answer');
         for (const call of calls) controller.enqueue(call);
       }
       controller.enqueue(part);
@@ -137,7 +174,7 @@ export async function listBedrockModels(region: string | undefined, request: typ
     id,
     name: id,
     capabilities: {
-      ...inferModelCapabilities(model.modelId),
+      tools: inferModelCapabilities(model.modelId).tools,
       inference: true,
       image: model.inputModalities.includes('IMAGE')
     }

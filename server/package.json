@@ -1,6 +1,6 @@
 {
   "name": "@blinko/backend",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -37,11 +37,14 @@
     "@openrouter/ai-sdk-provider": "^0.4.5",
     "@prisma/client": "^5.22.0",
     "@prisma/engines": "^6.5.0",
+    "@smithy/eventstream-codec": "4.5.2",
+    "@smithy/util-utf8": "4.5.2",
     "@tavily/core": "^0.3.7",
     "@trpc/server": "^11.4.4",
     "@types/express": "^5.0.1",
     "adm-zip": "^0.5.16",
     "ai": "4.3.16",
+    "ajv": "8.21.0",
     "archiver": "^7.0.1",
     "aws4fetch": "1.0.20",
     "axios": "^1.6.7",

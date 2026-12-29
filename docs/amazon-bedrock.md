@@ -52,6 +52,12 @@ profile and destination models.
 4. Save the model, choose it under **Main Chat Model** and send a short
    message in chat. Normal chat and background AI tasks incur model usage charges.
 
+If you change regions during discovery, refresh the model list again.
+Blinko discards the old result. Only chat models can be saved under
+Bedrock. A truncated or filtered reply fails the connection test.
+For tool turns, Blinko waits for a complete reply and checks the tool
+names, identifiers and arguments before passing any calls to the agent.
+
 The provider uses Blinko's existing network proxy settings. AWS credentials
 are kept out of the provider record. Embeddings, reranking, audio and image
 generation retain their separate model settings.

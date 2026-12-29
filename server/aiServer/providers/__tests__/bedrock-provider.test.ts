@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test';
-import { generateText } from 'ai';
+import { generateText, jsonSchema, streamText, tool } from 'ai';
+import { EventStreamCodec } from '@smithy/eventstream-codec';
+import { fromUtf8, toUtf8 } from '@smithy/util-utf8';
 import { bedrockLanguageModel, bedrockSettings, completeBedrockTurn, listBedrockModels } from '../Bedrock';
 
 const requests: Request[] = [];
@@ -25,6 +27,44 @@ const env = {
 const original = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
 const region = 'us-east-1';
 const modelKey = 'us.amazon.nova-lite-v1:0';
+const codec = new EventStreamCodec(toUtf8, fromUtf8);
+function frame(event: string, data: unknown, type = 'event') {
+  return codec.encode({
+    headers: {
+      ':message-type': { type: 'string', value: type },
+      [type === 'event' ? ':event-type' : ':exception-type']: { type: 'string', value: event },
+      ':content-type': { type: 'string', value: 'application/json' }
+    },
+    body: fromUtf8(JSON.stringify(data))
+  });
+}
+const start = frame('messageStart', { role: 'assistant' });
+const stop = (stopReason = 'tool_use') => frame('messageStop', { stopReason });
+const usage = { inputTokens: 3, outputTokens: 4, totalTokens: 7 };
+const metadata = frame('metadata', { usage, metrics: { latencyMs: 1 } });
+const exception = frame('modelStreamErrorException', { message: 'private' }, 'exception');
+const call = (toolUseId = 'a', input = {}, name = 'lookup') => ({ toolUse: { toolUseId, name, input } });
+function toolFrames(contentBlockIndex = 0, toolUseId = 'a', input = '{}', name = 'lookup') {
+  return [
+    frame('contentBlockStart', { contentBlockIndex, start: { toolUse: { toolUseId, name } } }),
+    frame('contentBlockDelta', { contentBlockIndex, delta: { toolUse: { input } } }),
+    frame('contentBlockStop', { contentBlockIndex })
+  ];
+}
+function message(content: unknown[], stopReason = 'tool_use', role = 'assistant') {
+  return Response.json({ output: { message: { role, content } }, stopReason, usage });
+}
+function streaming(frames: Uint8Array[]) {
+  return new Response(new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const bytes of frames) {
+        controller.enqueue(bytes.slice(0, 3));
+        controller.enqueue(bytes.slice(3));
+      }
+      controller.close();
+    }
+  }));
+}
 
 beforeEach(() => {
   Object.assign(process.env, env);
@@ -40,6 +80,102 @@ afterEach(() => {
 });
 
 describe('Bedrock Runtime', () => {
+  test('rejects dot path segments and incomplete temporary credentials before signing', async () => {
+    for (const id of ['.', '..', ' .. ']) {
+      expect(() => bedrockLanguageModel(id, region, transport)).toThrow('model');
+    }
+    process.env.AWS_ACCESS_KEY_ID = 'ASIA-synthetic';
+    delete process.env.AWS_SESSION_TOKEN;
+    expect(() => bedrockLanguageModel(modelKey, region, transport)).toThrow('AWS_SESSION_TOKEN');
+    process.env.AWS_SESSION_TOKEN = '';
+    await expect(listBedrockModels(region, transport)).rejects.toThrow('AWS_SESSION_TOKEN');
+    expect(requests).toHaveLength(0);
+  });
+
+  test('keeps provider errors out of the caller and rejects invalid text responses', async () => {
+    const options = { model: bedrockLanguageModel(modelKey, region, transport), prompt: 'test', maxRetries: 0 };
+    replies.push(Response.json({ message: 'private-marker' }, { status: 403 }));
+    const failure = await generateText(options).then(() => '', error => String(error));
+    expect(failure).toContain('HTTP 403');
+    expect(failure).not.toContain('private-marker');
+    for (const reason of ['guardrail_intervened', 'content_filtered', 'max_tokens']) {
+      replies.push(message([{ text: 'partial' }], reason));
+      await expect(generateText(options)).rejects.toThrow('Bedrock');
+    }
+    replies.push(message([{ text: 'user echo' }], 'end_turn', 'user'));
+    await expect(generateText(options)).rejects.toThrow('Bedrock');
+    replies.push(message([{ text: 'partial' }, { unsupported: true }], 'end_turn'));
+    await expect(generateText(options)).rejects.toThrow('Bedrock');
+  });
+
+  test('validates the full batch before the SDK can execute any regular or streamed tool', async () => {
+    const execute = mock(async () => 'done');
+    const options = {
+      model: bedrockLanguageModel(modelKey, region, transport),
+      prompt: 'test',
+      tools: {
+        lookup: tool({
+          parameters: jsonSchema<{ city?: string }>({ type: 'object', properties: { city: { type: 'string' } } }),
+          execute
+        })
+      },
+      maxRetries: 0,
+      maxSteps: 1
+    };
+    for (const invalid of [
+      message([call(), call()]), message([call()], 'tool_use', 'user'),
+      message([call()], 'end_turn'), message([call()], 'max_tokens'),
+      message([call()], 'guardrail_intervened'), message([call()], 'unknown'),
+      message([call(), call('b', { city: 42 })]), message([call(), call('b', {}, 'other')])
+    ]) {
+      replies.push(invalid);
+      await expect(generateText(options)).rejects.toThrow();
+      expect(execute).not.toHaveBeenCalled();
+    }
+    const first = toolFrames();
+    for (const tail of [
+      [...toolFrames(1), stop(), metadata],
+      [...toolFrames(0, 'b'), stop(), metadata],
+      [...toolFrames(1, 'b', '{'), stop(), metadata],
+      [...toolFrames(1, 'b', '{"city":42}'), stop(), metadata],
+      [...toolFrames(1, 'b', '{}', 'unknown'), stop(), metadata],
+      [...toolFrames(1, 'b').slice(0, 2), stop(), metadata],
+      [exception, stop(), metadata],
+      [stop(), metadata, exception],
+      [stop(), metadata, new Uint8Array([7])],
+      [stop()],
+      [stop('end_turn'), metadata]
+    ]) {
+      replies.push(streaming([start, ...first, ...tail]));
+      const errors: unknown[] = [];
+      const result = streamText({ ...options, onError: ({ error }) => { errors.push(error); } });
+      await result.consumeStream({ onError: error => errors.push(error) });
+      expect(errors.length).toBeGreaterThan(0);
+      expect(execute).not.toHaveBeenCalled();
+    }
+    replies.push(message([call('a', { city: 'Lima' }), call('b')]));
+    await generateText(options);
+    expect(execute).toHaveBeenCalledTimes(2);
+    replies.push(streaming([start, ...toolFrames(0, 'c', ''), ...toolFrames(1, 'd', '{"city":"Lima"}'), stop(), metadata]));
+    await streamText(options).consumeStream();
+    expect(execute).toHaveBeenCalledTimes(4);
+  });
+
+  test('removes leading Nova thinking from both modes and preserves later markup', async () => {
+    const options = { model: bedrockLanguageModel(modelKey, region, transport), prompt: 'test', maxRetries: 0 };
+    const chunks = ['<thin', 'king>private</thi', 'nking>\n<thinking>two</thinking>', 'PONG <thinking>literal'];
+    replies.push(message([{ text: chunks.join('') }], 'end_turn'));
+    expect((await generateText(options)).text).toBe('PONG <thinking>literal');
+    replies.push(streaming([start,
+      ...chunks.map(text => frame('contentBlockDelta', { contentBlockIndex: 0, delta: { text } })),
+      frame('contentBlockStop', { contentBlockIndex: 0 }), stop('end_turn'), metadata]));
+    let text = '';
+    for await (const chunk of streamText(options).textStream) text += chunk;
+    expect(text).toBe('PONG <thinking>literal');
+    replies.push(message([{ text: '<thinking>unfinished' }], 'end_turn'));
+    await expect(generateText(options)).rejects.toThrow('Incomplete Bedrock thinking');
+  });
+
   test('requires operator opt-in even when the server already has AWS credentials', async () => {
     delete process.env.BLINKO_BEDROCK_ENABLED;
     expect(() => bedrockLanguageModel(modelKey, region, transport)).toThrow('BLINKO_BEDROCK_ENABLED');
@@ -107,7 +243,8 @@ describe('Bedrock Runtime', () => {
           controller.close();
         }
       });
-      return source.pipeThrough(completeBedrockTurn()).getReader().read();
+      const mode = { type: 'regular', tools: [{ type: 'function', name: 'read', parameters: { type: 'object' } }] } as const;
+      return source.pipeThrough(completeBedrockTurn({ ...mode, tools: [...mode.tools] }, modelKey)).getReader().read();
     };
     await expect(run('tool-calls', Number.NaN)).rejects.toThrow('Incomplete Bedrock Converse stream');
     await expect(run('length', 3)).rejects.toThrow('Incomplete Bedrock tool call');

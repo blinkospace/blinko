@@ -2,6 +2,7 @@ import { describe, test, expect, mock, beforeEach } from "bun:test";
 
 let messages: any[];
 let links: any[];
+let catalogFetch: typeof fetch | undefined;
 const conversations = [
   { id: 10, accountId: 1 },
   { id: 20, accountId: 2 },
@@ -99,6 +100,7 @@ const prisma: any = {
     delete: updateProvider,
   },
   aiModels: {
+    findUnique: async () => ({ ...model, capabilities: { inference: true } }),
     findMany: async () => [model],
     update: updateProvider,
     create: updateProvider,
@@ -136,6 +138,7 @@ mock.module("../../jobs/rebuildEmbeddingJob", () => ({
 }));
 mock.module("../../lib/proxy", () => ({
   fetchWithProxy: () => {
+    if (catalogFetch) return catalogFetch;
     throw new Error("Unexpected network operation");
   },
 }));
@@ -295,6 +298,73 @@ describe("AI provider routes", () => {
       .createCaller(ctx(1, "superadmin"))
       .updateProvider({ id: 1, title: "Updated" });
     expect(updateProvider).toHaveBeenCalledTimes(1);
+  });
+
+  test("Bedrock rejects non-chat capabilities on every model write before inserting any rows", async () => {
+    const caller = aiRouter.createCaller(ctx(1, "superadmin"));
+    const valid = { id: "chat", name: "Chat", capabilities: { inference: true } };
+    const invalid = { id: "embed", name: "Embed", capabilities: { embedding: true, inference: false } };
+    provider.provider = "bedrock";
+    try {
+      for (const flag of ["embedding", "rerank", "imageGeneration", "video", "audio"]) {
+        const capabilities = { inference: true, [flag]: true };
+        await expect(caller.createModel({ providerId: 1, title: "test", modelKey: "chat", capabilities }))
+          .rejects.toThrow(/chat models only/);
+        await expect(caller.updateModel({ id: 1, capabilities })).rejects.toThrow(/chat models only/);
+        await expect(caller.testConnect({ providerId: 1, modelKey: "chat", capabilities }))
+          .rejects.toThrow(/chat models only/);
+      }
+      await expect(caller.createModelsFromProvider({ providerId: 1, models: [valid, invalid] }))
+        .rejects.toThrow(/chat models only/);
+      await expect(caller.batchCreateModelsFromProvider({ providerId: 1, selectedModels: [valid, invalid] }))
+        .rejects.toThrow(/chat models only/);
+      expect(updateProvider).not.toHaveBeenCalled();
+      await caller.updateModel({ id: 1, capabilities: { tools: true } });
+      expect(updateProvider).toHaveBeenCalledTimes(1);
+    } finally {
+      provider.provider = "openai";
+    }
+  });
+
+  test("Bedrock discards discovery results when a provider is edited in flight", async () => {
+    const caller = aiRouter.createCaller(ctx(1, "superadmin"));
+    const saved = { ...provider, provider: "bedrock", updatedAt: new Date(1),
+      config: { region: "us-east-1" } as { region: string; models?: unknown[] } };
+    const find = prisma.aiProviders.findUnique;
+    prisma.aiProviders.findUnique = async () => structuredClone(saved);
+    prisma.aiProviders.updateMany = async ({ where, data }: any) => {
+      if (where.id !== saved.id || where.provider !== saved.provider || +where.updatedAt !== +saved.updatedAt) {
+        return { count: 0 };
+      }
+      saved.config = data.config;
+      return { count: 1 };
+    };
+    const previous = { ...process.env };
+    Object.assign(process.env, {
+      BLINKO_BEDROCK_ENABLED: "true", AWS_ACCESS_KEY_ID: "synthetic", AWS_SECRET_ACCESS_KEY: "fixture",
+    });
+    catalogFetch = (async (url: string) => {
+      if (url.includes("/foundation-models")) {
+        saved.updatedAt = new Date(2);
+        saved.config = { region: "eu-west-1" };
+        return Response.json({ modelSummaries: [] });
+      }
+      return Response.json({ inferenceProfileSummaries: [] });
+    }) as typeof fetch;
+    try {
+      await expect(caller.fetchProviderModels({ providerId: 1 })).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(saved.config).toEqual({ region: "eu-west-1" });
+      await caller.fetchProviderModels({ providerId: 1 });
+      expect(saved.config).toEqual({ region: "eu-west-1", models: [] });
+    } finally {
+      prisma.aiProviders.findUnique = find;
+      delete prisma.aiProviders.updateMany;
+      catalogFetch = undefined;
+      for (const key of ["BLINKO_BEDROCK_ENABLED", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"]) {
+        if (previous[key] === undefined) delete process.env[key];
+        else process.env[key] = previous[key];
+      }
+    }
   });
   test("Bedrock keeps AWS secrets and endpoint overrides out of provider records", async () => {
     const caller = aiRouter.createCaller(ctx(1, "superadmin"));
