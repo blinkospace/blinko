@@ -691,7 +691,7 @@
   "show-more": "عرض المزيد",
   "show-navigation-bar-on-mobile": "إخفاء شريط التنقل على الجوال",
   "sign-in": "تسجيل الدخول",
-  "sign-in-with-provider": "قم بتسجيل الدخول باستخدام {{ مزود }}",
+  "sign-in-with-provider": "قم بتسجيل الدخول باستخدام {{ provider }}",
   "sign-up": "التسجيل",
   "site-url": "عنوان موقع بلينكو",
   "small-device-card-columns": "أعمدة بطاقة الجهاز الصغيرة",
