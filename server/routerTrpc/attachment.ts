@@ -4,6 +4,7 @@ import { prisma } from '../prisma';
 import { Prisma } from '@prisma/client';
 import path from 'path';
 import { FileService } from '../lib/files';
+import { escapeSearchText } from '../lib/searchText';
 
 export interface AttachmentResult {
   id: number | null;
@@ -99,8 +100,8 @@ export const attachmentsRouter = router({
             ],
             AND: {
               OR: [
-                { name: { contains: searchText, mode: 'insensitive' } },
-                { path: { contains: searchText, mode: 'insensitive' } }
+                { name: { contains: escapeSearchText(searchText), mode: 'insensitive' } },
+                { path: { contains: escapeSearchText(searchText), mode: 'insensitive' } }
               ]
             }
           },
@@ -215,7 +216,7 @@ export const attachmentsRouter = router({
             SELECT id FROM notes WHERE "accountId" = ${Number(ctx.id)}
           ) OR "accountId" = ${Number(ctx.id)})
             AND "perfixPath" != ''
-            AND LOWER("perfixPath") LIKE ${`%${searchText?.toLowerCase() || ''}%`}
+            AND LOWER("perfixPath") LIKE ${`%${escapeSearchText(searchText?.toLowerCase() || '')}%`}
           
           UNION ALL
           
@@ -238,7 +239,7 @@ export const attachmentsRouter = router({
             SELECT id FROM notes WHERE "accountId" = ${Number(ctx.id)}
           ) OR "accountId" = ${Number(ctx.id)})
             AND depth = 0
-            AND LOWER(path) LIKE ${`%${searchText?.toLowerCase() || ''}%`}
+            AND LOWER(path) LIKE ${`%${escapeSearchText(searchText?.toLowerCase() || '')}%`}
         )
         SELECT *
         FROM combined_items

@@ -1,4 +1,5 @@
 import { withAttachmentShareLinks } from '../lib/attachmentShare';
+import { escapeSearchText } from '../lib/searchText';
 import { prepareAttachmentBindings, bindPreparedAttachments } from '../lib/attachmentBinding';
 
 import { z } from 'zod';
@@ -128,23 +129,24 @@ export const noteRouter = router({
       };
 
       if (searchText != '') {
+        const escapedSearchText = escapeSearchText(searchText);
         where = {
           OR: [
             {
               accountId: Number(ctx.id),
-              content: { contains: searchText, mode: 'insensitive' }
+              content: { contains: escapedSearchText, mode: 'insensitive' }
             },
             {
               accountId: Number(ctx.id),
-              attachments: { some: { path: { contains: searchText, mode: 'insensitive' } } }
+              attachments: { some: { path: { contains: escapedSearchText, mode: 'insensitive' } } }
             },
             {
               internalShares: { some: { accountId: Number(ctx.id) } },
-              content: { contains: searchText, mode: 'insensitive' }
+              content: { contains: escapedSearchText, mode: 'insensitive' }
             },
             {
               internalShares: { some: { accountId: Number(ctx.id) } },
-              attachments: { some: { path: { contains: searchText, mode: 'insensitive' } } }
+              attachments: { some: { path: { contains: escapedSearchText, mode: 'insensitive' } } }
             }
           ],
         };
@@ -312,7 +314,7 @@ export const noteRouter = router({
               isShare: true,
               sharePassword: '',
               OR: [{ shareExpiryDate: { gt: new Date() } }, { shareExpiryDate: null }],
-              ...(searchText != '' && { content: { contains: searchText, mode: 'insensitive' } }),
+              ...(searchText != '' && { content: { contains: escapeSearchText(searchText), mode: 'insensitive' } }),
             },
             orderBy: [{ isTop: 'desc' }, { updatedAt: 'desc' }],
             skip: (page - 1) * size,
