@@ -235,6 +235,7 @@
   "open-your-third-party-authentication-app-and-enter-the-codeshown-on-screen": "Open your third-party authentication app, and enter the code shown on screen",
   "two-factor-authentication": "Two-Factor Authentication",
   "scan-this-qr-code-with-your-authenticator-app": "Scan this QR code with your authenticator app",
+  "new-qr-code-each-time-tip": "A new QR code is generated each time this window opens. Remove any old Blinko entry from your authenticator app before scanning.",
   "or-enter-this-code-manually": "Or enter this code manually:",
   "verify": "Verify",
   "2fa-setup-successful": "2FA setup successful",

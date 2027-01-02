@@ -1,4 +1,11 @@
 import { createHash, randomBytes } from "node:crypto";
+import { authenticator } from "otplib";
+
+// Accept one 30-second step either side (RFC 6238, section 5.2). Without it, a
+// few seconds of clock drift or typing across a step rejects a correct code.
+const totp = authenticator.clone({ window: 1 });
+export const verifyTwoFactorCode = (token: string, secret: string) =>
+  totp.verify({ token, secret });
 
 type Store = {
   create(args: any): Promise<any>;

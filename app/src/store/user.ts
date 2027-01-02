@@ -20,6 +20,7 @@ import { StorageState } from './standard/StorageState';
 import { getBlinkoEndpoint } from '@/lib/blinkoEndpoint';
 import { isInTauri, setTauriTheme } from '@/lib/tauriHelper';
 import { FontManager } from '@/lib/fontManager';
+import { pendingTwoFactor } from '@/lib/pendingTwoFactor';
 
 export class UserStore implements Store {
   sid = 'user';
@@ -84,6 +85,10 @@ export class UserStore implements Store {
 
   get isLogin() {
     return !!this.token;
+  }
+
+  get isTwoFactorPending() {
+    return !this.token && !!pendingTwoFactor(this.tokenData.value);
   }
 
   get blinko() {
@@ -412,7 +417,7 @@ export class UserStore implements Store {
       eventBus.on('user:token', (tokenData) => {
         this.handleToken(tokenData, () => {
           this.initializeSettings(setTheme, i18n);
-          if (tokenData?.user?.id) {
+          if (tokenData?.token && tokenData.user?.id) {
             this.userInfo.call(Number(tokenData.user.id));
           }
         });
@@ -457,6 +462,9 @@ export class UserStore implements Store {
     }, []);
 
     useEffect(() => {
+      // A pending 2FA login has a user id but no session yet; requesting protected
+      // data then is rejected and would sign the user out, dropping the challenge.
+      if (this.isTwoFactorPending) return;
       this.userInfo.call(Number(this.id));
     }, [this.id]);
 
@@ -464,6 +472,10 @@ export class UserStore implements Store {
       const handleSignout = () => {
         const pathname = location.pathname;
         if (pathname === '/signup' || pathname.includes('/share') || pathname.includes('/ai-share') || pathname.includes('/oauth-callback')) {
+          return
+        }
+        // Unauthorized responses are expected before the second factor is verified.
+        if (this.isTwoFactorPending) {
           return
         }
         this.clear()

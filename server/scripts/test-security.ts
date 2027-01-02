@@ -12,6 +12,8 @@ for (const suite of [
   "file-storage",
   "oauth-callback",
   "pending-two-factor",
+  "password-two-factor",
+  "two-factor-setup",
   "authorization",
   "http-auth",
   "http-files",
