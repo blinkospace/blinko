@@ -552,7 +552,7 @@
   "paste": "Colar",
   "paste-mcp-json-desc": "Paste your mcp.json content here. It will automatically convert and create MCP servers.",
   "paste-to-note-or-attachment": "Tem certeza de que deseja colar no contexto ou no anexo?",
-  "performance-tip": "A visualização em tempo real requer $ {x} ms, você pode fechá-lo",
+  "performance-tip": "A visualização em tempo real requer ${x} ms, você pode fechá-lo",
   "permanent-valid": "Válido permanentemente.",
   "please-add-this-url-to-your-oauth-provider-settings": "Por favor, adicione este URL às configurações do seu provedor de OAuth.",
   "please-paste-json": "Please paste mcp.json content",

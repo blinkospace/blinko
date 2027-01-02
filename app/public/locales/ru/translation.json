@@ -552,7 +552,7 @@
   "paste": "Вставить",
   "paste-mcp-json-desc": "Paste your mcp.json content here. It will automatically convert and create MCP servers.",
   "paste-to-note-or-attachment": "Вы уверены, что хотите вставить в контекст или прикрепление?",
-  "performance-tip": "Предварительный просмотр в реальном времени требует $ {x} MS, вы можете закрыть его",
+  "performance-tip": "Предварительный просмотр в реальном времени требует ${x} мс, вы можете закрыть его",
   "permanent-valid": "Постоянно действительный",
   "please-add-this-url-to-your-oauth-provider-settings": "Пожалуйста, добавьте этот URL в настройки вашего поставщика службы OAuth.",
   "please-paste-json": "Please paste mcp.json content",
