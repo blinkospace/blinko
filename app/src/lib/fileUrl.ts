@@ -14,6 +14,25 @@ export function isBlinkoUrl(input: string, endpoint: string): boolean {
   }
 }
 
+function attachmentPath(input: string, endpoint: string): string | undefined {
+  if (!isBlinkoUrl(input, endpoint)) return;
+  const { pathname } = new URL(input, endpoint);
+  if (!/^\/api\/(?:s3)?file\//.test(pathname)) return;
+  try {
+    return decodeURIComponent(pathname);
+  } catch {
+    return;
+  }
+}
+
+export function withoutInlineImages<T extends { previewType: string; preview: string }>(
+  files: T[], sources: string[], endpoint: string,
+): T[] {
+  const paths = new Set(sources.map(source => attachmentPath(source, endpoint)));
+  paths.delete(undefined);
+  return files.filter(file => file.previewType !== 'image' || !paths.has(attachmentPath(file.preview, endpoint)));
+}
+
 // Media and navigation requests cannot set an Authorization header. Preserve
 // share/export grants when adding their file options, and never send a login
 // token to an external image, signed storage URL, or blob/data URL.

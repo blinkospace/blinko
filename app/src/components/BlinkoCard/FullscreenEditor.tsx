@@ -10,8 +10,7 @@ import { eventBus } from "@/lib/event";
 import { useMediaQuery } from "usehooks-ts";
 import { _ } from "@/lib/lodash";
 import { BlinkoItem } from "./index";
-import { MarkdownRender } from "@/components/Common/MarkdownRender";
-import { FilesAttachmentRender } from "../Common/AttachmentRender";
+import { NotePreview } from "./noteContent";
 import { ReferencesContent } from "./referencesContent";
 import { useTranslation } from "react-i18next";
 
@@ -244,18 +243,17 @@ export const FullscreenEditor = observer(({ blinkoItem, isOpen, onClose }: Fulls
               style={{ height: isPc ? 'calc(100vh - 100px)' : 'calc(100vh - 80px)' }}
               onDoubleClick={handleSwitchToEdit}
             >
-              <MarkdownRender
+              <NotePreview
                 content={blinko.noteDetail.value?.content ?? blinkoItem.content}
+                attachments={blinko.noteDetail.value?.attachments ?? blinkoItem.attachments}
                 onChange={(newContent) => {
                   blinkoItem.content = newContent;
                   blinko.upsertNote.call({ id: blinkoItem.id, content: newContent, refresh: false });
                 }}
                 largeSpacing={true}
-              />
-              <ReferencesContent blinkoItem={blinko.noteDetail.value ?? blinkoItem} className="my-4" />
-              <div className={blinkoItem.attachments?.length != 0 ? 'my-2' : ''}>
-                <FilesAttachmentRender files={blinko.noteDetail.value?.attachments ?? blinkoItem.attachments ?? []} preview />
-              </div>
+              >
+                <ReferencesContent blinkoItem={blinko.noteDetail.value ?? blinkoItem} className="my-4" />
+              </NotePreview>
             </div>
           ) : (
             /* Edit mode - render with BlinkoEditor */

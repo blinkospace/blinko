@@ -1,6 +1,6 @@
 import { helper } from '@/lib/helper';
 import { useTheme } from 'next-themes';
-import React, { useRef } from 'react';
+import React from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { observer } from 'mobx-react-lite';
@@ -61,9 +61,16 @@ const Table = ({ children }: { children: React.ReactNode }) => {
   return <div className="table-container">{children}</div>;
 };
 
-export const MarkdownRender = observer(({ content = '', onChange, isShareMode, largeSpacing = false }: { content?: string, onChange?: (newContent: string) => void, isShareMode?: boolean, largeSpacing?: boolean }) => {
+interface MarkdownRenderProps {
+  content?: string;
+  onChange?: (newContent: string) => void;
+  isShareMode?: boolean;
+  largeSpacing?: boolean;
+  contentRef?: React.RefObject<HTMLDivElement>;
+}
+
+export const MarkdownRender = observer(({ content = '', onChange, isShareMode, largeSpacing = false, contentRef }: MarkdownRenderProps) => {
   const { theme } = useTheme()
-  const contentRef = useRef(null);
 
   return (
     <div className={`markdown-body ${largeSpacing ? 'markdown-large-spacing' : ''}`}>
@@ -216,4 +223,4 @@ export const StreamingCodeBlock = observer(({ markdown }: { markdown: string }) 
       {markdown}
     </ReactMarkdown>
   );
-}); 
+});
