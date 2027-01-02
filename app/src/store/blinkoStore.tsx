@@ -111,7 +111,7 @@ export class BlinkoStore implements Store {
   fullNoteList: Note[] = []
 
   // For global search
-  globalSearchTerm!: '';
+  globalSearchTerm = '';
   // Will be set to true when the global search modal is opened
   isGlobalSearchOpen!: false;
   // For search results presentation
