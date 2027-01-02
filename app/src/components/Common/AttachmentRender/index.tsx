@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type RefObject } from 'react';
 import { FileIcons } from './FileIcon';
 import { observer } from 'mobx-react-lite';
 import { helper } from '@/lib/helper';
@@ -14,7 +14,8 @@ import { EditorStore } from '../Editor/editorStore';
 import { DraggableFileGrid } from './DraggableFileGrid';
 import { AudioRender } from './audioRender';
 import { downloadFromLink } from '@/lib/tauriHelper';
-import { getBlinkoFileUrl } from '@/lib/blinkoEndpoint';
+import { getBlinkoEndpoint, getBlinkoFileUrl } from '@/lib/blinkoEndpoint';
+import { withoutInlineImages } from '@/lib/fileUrl';
 import { RootStore } from '@/store';
 import { UserStore } from '@/store/user';
 
@@ -105,18 +106,28 @@ const FilesAttachmentRender = observer(({
   files,
   preview,
   columns,
+  content,
+  contentRef,
   onReorder
 }: {
   files: Attachment[],
   preview?: boolean,
   columns?: number,
+  content?: string,
+  contentRef?: RefObject<HTMLDivElement>,
   onReorder?: (newFiles: Attachment[]) => void
 }) => {
   const [handledFiles, setFiles] = useState<FileType[]>([]);
 
   useEffect(() => {
-    setFiles(HandleFileType(files));
-  }, [files]);
+    const handled = HandleFileType(files);
+    const images = contentRef?.current?.querySelectorAll<HTMLImageElement>('.markdown-image-wrapper img');
+    setFiles(images?.length
+      ? withoutInlineImages(handled, Array.from(images, image => image.src), getBlinkoEndpoint())
+      : handled);
+  }, [files, content, contentRef]);
+
+  if (!handledFiles.length) return null;
 
   const handleReorder = (newFiles: FileType[]) => {
     const newAttachments = files.slice().sort((a, b) => {

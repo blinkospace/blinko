@@ -8,7 +8,7 @@ import '../styles/swiper-cards.css';
 import { observer } from 'mobx-react-lite';
 import { RootStore } from '@/store';
 import { BlinkoStore } from '@/store/blinkoStore';
-import { MarkdownRender } from '@/components/Common/MarkdownRender';
+import { NotePreview } from '@/components/BlinkoCard/noteContent';
 import dayjs from '@/lib/dayjs';
 import { NoteType } from '@shared/lib/types';
 import { Icon } from '@/components/Common/Iconify/icons';
@@ -20,7 +20,6 @@ import { api } from '@/lib/trpc';
 import { showTipsDialog } from '@/components/Common/TipsDialog';
 import confetti from 'canvas-confetti';
 import { useMediaQuery } from 'usehooks-ts';
-import { FilesAttachmentRender } from '@/components/Common/AttachmentRender';
 import { DialogStandaloneStore } from '@/store/module/DialogStandalone';
 import { BlinkoCard } from '@/components/BlinkoCard';
 import { ScrollArea } from '@/components/Common/ScrollArea';
@@ -136,13 +135,10 @@ const App = observer(() => {
                           </div>
                       }
                     </div>
-                    <MarkdownRender content={i.content} onChange={(newContent) => {
+                    <NotePreview content={i.content} attachments={i.attachments} columns={2} onChange={(newContent) => {
                       i.content = newContent
                       blinko.upsertNote.call({ id: i.id, content: newContent, refresh: false })
                     }} />
-                    <div className={i.attachments?.length != 0 ? 'my-2' : ''}>
-                      <FilesAttachmentRender columns={2} files={i.attachments ?? []} preview />
-                    </div>
                   </div>
                 </SwiperSlide>
               ))
