@@ -2,11 +2,10 @@ import express from 'express';
 import passport, { ensureOAuthStrategies } from './config';
 
 import { prisma } from '../../prisma';
-import { authenticator } from 'otplib';
 import { getGlobalConfig } from '../../routerTrpc/config';
 import { verifyToken, generateToken, generateApiToken } from '../../lib/helper';
 
-import { TwoFactorLogin, TwoFactorRateLimit } from '../../lib/twoFactorLogin';
+import { TwoFactorLogin, TwoFactorRateLimit, verifyTwoFactorCode } from '../../lib/twoFactorLogin';
 
 const router = express.Router();
 const pendingLogins = new TwoFactorLogin(prisma.session);
@@ -158,10 +157,7 @@ router.post('/verify-2fa', async (req: any, res) => {
       return res.status(401).json({ error: 'Two-factor authentication is not enabled' });
     }
 
-    const isValidToken = authenticator.verify({
-      token: req.body.code,
-      secret: config.twoFactorSecret ?? '',
-    });
+    const isValidToken = verifyTwoFactorCode(req.body.code, config.twoFactorSecret);
 
     if (!isValidToken) {
       return res.status(401).json({ error: 'Invalid verification code' });

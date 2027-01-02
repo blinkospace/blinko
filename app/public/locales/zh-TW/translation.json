@@ -534,6 +534,7 @@
   "optional": "Optional",
   "optional-password-for-authenticated-proxy": "Optional password for authenticated proxy",
   "optional-username-for-authenticated-proxy": "Optional username for authenticated proxy",
+  "new-qr-code-each-time-tip": "每次開啟此視窗都會產生新的 QR Code，掃描前請先刪除驗證器中舊的 Blinko 項目。",
   "or-enter-this-code-manually": "或手动输入此代码：",
   "order-by-create-time": "按创建时间排序",
   "ordered-list": "订单列表",

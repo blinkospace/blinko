@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Button, InputOtp } from "@heroui/react";
 import { useTranslation } from "react-i18next";
 import { Icon } from '@/components/Common/Iconify/icons';
@@ -19,6 +20,14 @@ interface TwoFactorModalProps {
 export function Gen2FATokenModal({ qrCodeUrl, totpSecret }: TwoFactorModalProps) {
   const { t } = useTranslation();
   const blinko = RootStore.Get(BlinkoStore)
+  const [code, setCode] = useState('')
+  const [failed, setFailed] = useState(false)
+  // Toasts disappear quickly, so also show the failure in the dialog.
+  const fail = () => {
+    setFailed(true)
+    setCode('')
+    store.totpToken = ''
+  }
   const store = RootStore.Local(() => ({
     totpToken: '',
     showToken: false,
@@ -31,29 +40,32 @@ export function Gen2FATokenModal({ qrCodeUrl, totpSecret }: TwoFactorModalProps)
     },
     async verify() {
       try {
-        await Promise.all([
-          PromiseCall(api.users.verify2FAToken.mutate({
-            token: store.totpToken,
-            secret: totpSecret
-          }), {
-            autoAlert: false
-          }),
-          PromiseCall(api.config.update.mutate({
-            key: 'twoFactorSecret',
-            value: totpSecret
-          }), {
-            autoAlert: false
-          }),
-          PromiseCall(api.config.update.mutate({
-            key: 'twoFactorEnabled',
-            value: true
-          }), {
-            autoAlert: false
-          })
-        ])
+        if (!/^\d{6}$/.test(store.totpToken)) return fail()
+        // PromiseCall reports errors itself and resolves to undefined, so check each
+        // step: 2FA must never be enabled with an unverified or unsaved secret.
+        const verified = await PromiseCall(api.users.verify2FAToken.mutate({
+          token: store.totpToken,
+          secret: totpSecret
+        }), { autoAlert: false })
+        if (!verified) return fail()
+
+        const secretSaved = await PromiseCall(api.config.update.mutate({
+          key: 'twoFactorSecret',
+          value: totpSecret
+        }), { autoAlert: false })
+        if (!secretSaved) return fail()
+
+        const enabled = await PromiseCall(api.config.update.mutate({
+          key: 'twoFactorEnabled',
+          value: true
+        }), { autoAlert: false })
+        // Refresh even on failure: the server may have enabled 2FA although the
+        // response was lost, and the switch must show the real state.
+        blinko.config.call();
+        if (!enabled) return fail()
+
         RootStore.Get(ToastPlugin).success(t('2fa-setup-successful'))
         RootStore.Get(DialogStore).close()
-        blinko.config.call();
       } catch (error) {
         console.error('2FA verification failed:', error);
       }
@@ -68,9 +80,18 @@ export function Gen2FATokenModal({ qrCodeUrl, totpSecret }: TwoFactorModalProps)
         <QRCodeSVG value={qrCodeUrl} size={200} />
       </div>
       <div className="text-desc text-xs text-center">{t('or-enter-this-code-manually')} {totpSecret}</div>
+      <div className="text-desc text-xs text-center">{t('new-qr-code-each-time-tip')}</div>
       <InputOtp
         className="mt-2"
         length={6} radius="lg" size='lg'
+        value={code}
+        isInvalid={failed}
+        errorMessage={failed ? t('verification-failed') : undefined}
+        onValueChange={value => {
+          setCode(value)
+          store.totpToken = value
+          setFailed(false)
+        }}
         onComplete={e => {
           store.totpToken = e
           store.verify()
@@ -79,6 +100,7 @@ export function Gen2FATokenModal({ qrCodeUrl, totpSecret }: TwoFactorModalProps)
       <Button
         className="mt-2"
         color="primary"
+        isDisabled={code.length !== 6}
         onPress={async () => {
           await store.verify()
         }}

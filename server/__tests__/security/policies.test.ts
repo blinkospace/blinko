@@ -7,7 +7,8 @@ import { visibleProvider, visibleModel } from "../../lib/providerVisibility";
 import { pluginDirectory, containedPluginPath } from "../../lib/pluginPaths";
 import { approvedStdioConfig } from "../../lib/mcpStdioPolicy";
 import { resolvePublicUrl, isPublicAddress } from "../../lib/publicHttp";
-import { TwoFactorLogin, TwoFactorRateLimit } from "../../lib/twoFactorLogin";
+import { authenticator } from "otplib";
+import { TwoFactorLogin, TwoFactorRateLimit, verifyTwoFactorCode } from "../../lib/twoFactorLogin";
 
 describe("private attachments and active uploads", () => {
   const file = { accountId: 1, note: { id: 10, accountId: 1, isShare: false } };
@@ -284,6 +285,15 @@ describe("2FA first-factor challenges", () => {
       Array.from({ length: 20 }, () => service.begin(token, 1)),
     );
     expect(results.filter(Boolean).length).toBeLessThanOrEqual(5);
+  });
+  test("codes tolerate one time step of clock drift, but no more", () => {
+    const secret = authenticator.generateSecret();
+    const at = (steps: number) =>
+      authenticator.clone({ epoch: Date.now() + steps * 30_000 }).generate(secret);
+    for (const steps of [-1, 0, 1])
+      expect(verifyTwoFactorCode(at(steps), secret)).toBe(true);
+    for (const steps of [-3, 3])
+      expect(verifyTwoFactorCode(at(steps), secret)).toBe(false);
   });
   test("IP throttling expires on requests, with no periodic job", () => {
     const limit = new TwoFactorRateLimit();

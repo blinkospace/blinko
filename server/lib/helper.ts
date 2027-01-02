@@ -1,5 +1,6 @@
 import axios from "axios";
 import { authenticator } from 'otplib';
+import { verifyTwoFactorCode } from './twoFactorLogin';
 import crypto from 'crypto';
 import { Feed } from "feed";
 import jwt from 'jsonwebtoken';
@@ -52,7 +53,7 @@ export function generateTOTPQRCode(username: string, secret: string): string {
 
 export function verifyTOTP(token: string, secret: string): boolean {
   try {
-    return authenticator.verify({ token, secret });
+    return verifyTwoFactorCode(token, secret);
   } catch (err) {
     return false;
   }
